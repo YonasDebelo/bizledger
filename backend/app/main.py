@@ -5,6 +5,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth import router as auth_router
+from app.api.routes.transactions import router as transactions_router
 from app.core.config import get_settings
 from app.core.database import get_db
 
@@ -24,6 +25,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(transactions_router)
 
 
 @app.get("/api/health", tags=["health"])

@@ -1,0 +1,129 @@
+import { Loader2, Pencil, Trash2, X } from "lucide-react";
+import { formatBusinessDate, formatCurrency, formatTime12h } from "../../utils/formatters";
+import { CategoryBadge, PaymentMethodBadge, StatusBadge, TypeLabel } from "../common/Badge";
+
+export default function TransactionDetailModal({
+  transaction,
+  loading = false,
+  error = "",
+  onClose,
+  onEdit,
+  onDelete,
+}) {
+  if (!transaction && !loading && !error) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tx-detail-title"
+    >
+      <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-6">
+        <div className="flex items-center justify-between mb-4">
+          <h2 id="tx-detail-title" className="text-lg font-bold text-slate-900">
+            Transaction details
+          </h2>
+          <button
+            type="button"
+            aria-label="Close details"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="py-10 flex flex-col items-center justify-center">
+            <Loader2 className="h-6 w-6 animate-spin text-brand-blue mb-2" />
+            <p className="text-sm text-slate-500">Loading transaction details...</p>
+          </div>
+        ) : error ? (
+          <p className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-sm text-red-700">
+            {error}
+          </p>
+        ) : (
+          transaction && (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-slate-500">Amount</p>
+                  <p
+                    className={`mt-0.5 text-xl font-bold ${
+                      transaction.type === "income" ? "text-emerald-600" : "text-red-600"
+                    }`}
+                  >
+                    {formatCurrency(
+                      transaction.type === "expense"
+                        ? `-${transaction.amount}`
+                        : transaction.amount,
+                      { signed: true }
+                    )}
+                  </p>
+                </div>
+                <TypeLabel type={transaction.type} asBadge />
+              </div>
+
+              <dl className="divide-y divide-slate-100 text-sm">
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-slate-500">Description</dt>
+                  <dd className="font-medium text-slate-900 text-right">{transaction.description}</dd>
+                </div>
+                <div className="py-2.5 flex justify-between items-center gap-4">
+                  <dt className="text-slate-500">Category</dt>
+                  <dd>
+                    <CategoryBadge category={transaction.category} />
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between items-center gap-4">
+                  <dt className="text-slate-500">Payment method</dt>
+                  <dd>
+                    <PaymentMethodBadge method={transaction.payment_method} />
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-slate-500">Business date</dt>
+                  <dd className="font-medium text-slate-900">
+                    {formatBusinessDate(transaction.business_date)}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-slate-500">Time</dt>
+                  <dd className="font-medium text-slate-900">
+                    {formatTime12h(transaction.transaction_time)}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between items-center gap-4">
+                  <dt className="text-slate-500">Status</dt>
+                  <dd>
+                    <StatusBadge status={transaction.status} />
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onDelete(transaction)}
+                  className="rounded-xl border border-red-200 text-red-600 hover:bg-red-50 px-3.5 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>Delete</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onEdit(transaction)}
+                  className="rounded-xl bg-brand-blue hover:bg-brand-blueHover text-white px-4 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                >
+                  <Pencil className="h-4 w-4" />
+                  <span>Edit</span>
+                </button>
+              </div>
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+}

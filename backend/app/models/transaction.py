@@ -18,9 +18,9 @@ class TransactionType(StrEnum):
 
 
 class PaymentMethod(StrEnum):
-    CASH = "Cash"
-    CARD = "Card"
-    MOBILE_MONEY = "Mobile Money"
+    CASH = "cash"
+    CARD = "card"
+    MOBILE_MONEY = "mobile_money"
 
 
 class TransactionStatus(StrEnum):
@@ -38,7 +38,7 @@ class Transaction(Base):
         CheckConstraint("amount > 0", name="ck_transactions_amount_positive"),
         CheckConstraint("type IN ('income', 'expense')", name="ck_transactions_type_valid"),
         CheckConstraint(
-            "payment_method IN ('Cash', 'Card', 'Mobile Money')",
+            "payment_method IN ('cash', 'card', 'mobile_money')",
             name="ck_transactions_payment_method_valid",
         ),
         CheckConstraint(
