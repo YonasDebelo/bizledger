@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { Lock, Plus, Search } from "lucide-react";
+import { Link } from "react-router-dom";
+import { closingsApi } from "../api/closingsApi";
 import { transactionsApi } from "../api/transactionsApi";
 import ConfirmDialog from "../components/common/ConfirmDialog";
 import PaginationBar from "../components/common/PaginationBar";
@@ -17,14 +19,15 @@ export default function TransactionsPage() {
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all"); // all | income | expense
-  const [paymentFilter, setPaymentFilter] = useState("all"); // all | cash | card | mobile_money | digital
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [paymentFilter, setPaymentFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
 
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [dayClosed, setDayClosed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -40,7 +43,6 @@ export default function TransactionsPage() {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
-  // Debounce search input
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchInput.trim());
@@ -49,7 +51,6 @@ export default function TransactionsPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Reset to page 1 when businessDate changes
   useEffect(() => {
     setPage(1);
   }, [businessDate]);
@@ -71,10 +72,14 @@ export default function TransactionsPage() {
         params.payment_method = paymentFilter;
       }
 
-      const data = await transactionsApi.list(params);
+      const [data, closing] = await Promise.all([
+        transactionsApi.list(params),
+        closingsApi.getByDate(businessDate),
+      ]);
       setItems(data.items || []);
       setTotal(data.total || 0);
       setTotalPages(data.total_pages || 1);
+      setDayClosed(closing?.status === "closed");
     } catch (err) {
       setError(err.message || "Failed to load transactions.");
     } finally {
@@ -128,17 +133,20 @@ export default function TransactionsPage() {
   }
 
   function openCreateModal() {
+    if (dayClosed) return;
     setEditingTx(null);
     setModalOpen(true);
   }
 
   function openEditModal(tx) {
+    if (dayClosed) return;
     setDetailTx(null);
     setEditingTx(tx);
     setModalOpen(true);
   }
 
   function openDeleteConfirm(tx) {
+    if (dayClosed) return;
     setDetailTx(null);
     setDeleteError("");
     setDeletingTx(tx);
@@ -194,6 +202,23 @@ export default function TransactionsPage() {
   return (
     <AppShell title="Transactions">
       <div className="space-y-4">
+        {dayClosed && (
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm text-emerald-900 font-medium">
+              <Lock className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span>
+                {formatBusinessDate(businessDate)} is closed. Transactions are locked.
+              </span>
+            </div>
+            <Link
+              to="/closing"
+              className="rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 transition-colors"
+            >
+              Reopen in Daily closing
+            </Link>
+          </div>
+        )}
+
         {/* Filter & Action Toolbar matching Pages 2 & 12 */}
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -273,8 +298,9 @@ export default function TransactionsPage() {
 
           <button
             type="button"
+            disabled={dayClosed}
             onClick={openCreateModal}
-            className="w-full lg:w-auto rounded-xl bg-brand-blue hover:bg-brand-blueHover text-white font-semibold text-sm px-4 py-2.5 transition-colors inline-flex items-center justify-center gap-1.5 shrink-0"
+            className="w-full lg:w-auto rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm px-4 py-2.5 transition-colors inline-flex items-center justify-center gap-1.5 shrink-0"
           >
             <Plus className="h-4 w-4" />
             <span>Add transaction</span>
@@ -301,21 +327,27 @@ export default function TransactionsPage() {
           ) : (
             <EmptyState
               title={`No transactions on ${formatBusinessDate(businessDate)}`}
-              description="Record your first income or expense entry for this business date."
-              actionLabel="+ Add transaction"
-              onAction={openCreateModal}
+              description={
+                dayClosed
+                  ? "This business day is closed with no transactions."
+                  : "Record your first income or expense entry for this business date."
+              }
+              actionLabel={dayClosed ? undefined : "+ Add transaction"}
+              onAction={dayClosed ? undefined : openCreateModal}
             />
           )
         ) : (
           <>
             <TransactionTable
               transactions={items}
+              locked={dayClosed}
               onView={handleViewDetails}
               onEdit={openEditModal}
               onDelete={openDeleteConfirm}
             />
             <TransactionCardList
               transactions={items}
+              locked={dayClosed}
               onView={handleViewDetails}
               onEdit={openEditModal}
               onDelete={openDeleteConfirm}
@@ -348,6 +380,7 @@ export default function TransactionsPage() {
 
       <TransactionDetailModal
         transaction={detailTx}
+        locked={dayClosed}
         loading={detailLoading}
         error={detailError}
         onClose={() => {

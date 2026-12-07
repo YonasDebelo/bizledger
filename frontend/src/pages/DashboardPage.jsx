@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ListChecks, TrendingDown, TrendingUp } from "lucide-react";
+import { Activity, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { closingsApi } from "../api/closingsApi";
 import { dashboardApi } from "../api/dashboardApi";
+import ReconciliationBanner from "../components/closing/ReconciliationBanner";
 import KpiCard from "../components/common/KpiCard";
 import { ErrorState, LoadingState } from "../components/common/StateFeedback";
 import PaymentMethodBreakdown from "../components/dashboard/PaymentMethodBreakdown";
 import RecentTransactionsCard from "../components/dashboard/RecentTransactionsCard";
 import AppShell from "../components/layout/AppShell";
 import { useBusinessDate } from "../context/DateContext";
-import { formatBusinessDate, formatCurrency } from "../utils/formatters";
+import { formatCurrency } from "../utils/formatters";
 
 export default function DashboardPage() {
   const { businessDate } = useBusinessDate();
   const [summary, setSummary] = useState(null);
+  const [closing, setClosing] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -19,8 +22,12 @@ export default function DashboardPage() {
     setLoading(true);
     setError("");
     try {
-      const data = await dashboardApi.getSummary(businessDate);
-      setSummary(data);
+      const [summaryData, closingData] = await Promise.all([
+        dashboardApi.getSummary(businessDate),
+        closingsApi.getByDate(businessDate),
+      ]);
+      setSummary(summaryData);
+      setClosing(closingData);
     } catch (err) {
       setError(err.message || "Failed to load dashboard summary.");
     } finally {
@@ -33,6 +40,7 @@ export default function DashboardPage() {
   }, [loadDashboard]);
 
   const isNegativeNet = summary && String(summary.net_movement).startsWith("-");
+  const hasExpectedCash = closing && closing.expected_cash !== null;
 
   return (
     <AppShell title="Dashboard">
@@ -78,14 +86,22 @@ export default function DashboardPage() {
                 valueClass={isNegativeNet ? "text-red-600" : "text-emerald-600"}
               />
               <KpiCard
-                title="Transactions"
-                value={String(summary.transaction_count)}
-                sublabel={formatBusinessDate(summary.business_date)}
-                icon={ListChecks}
+                title="Expected cash"
+                value={hasExpectedCash ? formatCurrency(closing.expected_cash) : "Not set"}
+                sublabel={
+                  closing?.status === "closed"
+                    ? "Day closed"
+                    : hasExpectedCash
+                      ? "Opening + Cash net"
+                      : "Set opening cash in Daily closing"
+                }
+                icon={Wallet}
                 iconBgClass="bg-blue-50 text-brand-blue"
-                valueClass="text-slate-900"
+                valueClass={hasExpectedCash ? "text-slate-900" : "text-slate-400"}
               />
             </div>
+
+            <ReconciliationBanner closing={closing} />
 
             <PaymentMethodBreakdown summary={summary} />
 

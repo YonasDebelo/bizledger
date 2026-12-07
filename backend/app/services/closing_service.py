@@ -1,0 +1,483 @@
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Literal
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.models.daily_closing import ClosingStatus, DailyClosing
+from app.models.transaction import Transaction
+from app.models.user import User
+from app.schemas.closing import DailyClosingResponse
+from app.services.ledger_service import ZERO, calculate_daily_summary, quantize_money
+
+
+class BusinessDayClosedError(Exception):
+    """Raised when attempting to mutate records on an already-closed business day."""
+
+
+class BusinessDayNotClosedError(Exception):
+    """Raised when attempting to reopen a business day that is not closed."""
+
+
+class OpeningCashRequiredError(Exception):
+    """Raised when opening cash has not been entered and cannot be carried forward."""
+
+
+def acquire_user_day_lock(
+    db: Session,
+    *,
+    user_id: int,
+    business_dates: list[date],
+) -> dict[date, DailyClosing]:
+    """
+    Acquire a deterministic row-level lock order to serialize per-user day mutations:
+      1. Lock the User row (`SELECT ... FOR UPDATE`) to serialize first-row creation and
+         prevent deadlocks across concurrent requests or date moves.
+      2. Lock any existing DailyClosing rows for sorted unique `business_dates` (`FOR UPDATE`).
+    """
+    db.execute(select(User.id).where(User.id == user_id).with_for_update()).one()
+
+    unique_dates = sorted(set(business_dates))
+    if not unique_dates:
+        return {}
+
+    rows = list(
+        db.scalars(
+            select(DailyClosing)
+            .where(
+                DailyClosing.user_id == user_id,
+                DailyClosing.business_date.in_(unique_dates),
+            )
+            .order_by(DailyClosing.business_date.asc())
+            .with_for_update()
+        ).all()
+    )
+    return {row.business_date: row for row in rows}
+
+
+def ensure_days_open(
+    db: Session,
+    *,
+    user_id: int,
+    business_dates: list[date],
+) -> dict[date, DailyClosing]:
+    """Lock the user and target dates and raise BusinessDayClosedError if any date is closed."""
+    locked = acquire_user_day_lock(db, user_id=user_id, business_dates=business_dates)
+    for bdate in sorted(set(business_dates)):
+        closing = locked.get(bdate)
+        if closing is not None and closing.status == ClosingStatus.CLOSED.value:
+            raise BusinessDayClosedError(
+                f"Business day {bdate.isoformat()} is closed. Reopen the day before making changes."
+            )
+    return locked
+
+
+def _interpret_difference(
+    difference: Decimal | None,
+) -> Literal["balanced", "overage", "shortfall"] | None:
+    if difference is None:
+        return None
+    if difference == ZERO:
+        return "balanced"
+    if difference > ZERO:
+        return "overage"
+    return "shortfall"
+
+
+def _resolve_opening_cash_state(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+    existing: DailyClosing | None,
+) -> tuple[
+    Literal["set", "carried_forward", "first_day", "previous_day_open"],
+    Decimal | None,
+    date | None,
+    date | None,
+]:
+    """
+    Resolve opening cash according to business rules:
+      - Existing DailyClosing row -> use its persisted opening_cash ('set').
+      - Most recent prior recorded business day (closing or transaction) is closed ->
+        carry forward its counted_cash ('carried_forward').
+      - Most recent prior recorded business day is open/unclosed -> refuse silent
+        carry-forward ('previous_day_open').
+      - No prior recorded business day -> require explicit owner input ('first_day').
+    """
+    if existing is not None:
+        return "set", quantize_money(existing.opening_cash), None, None
+
+    latest_prior_tx_date = db.scalar(
+        select(func.max(Transaction.business_date)).where(
+            Transaction.user_id == user_id,
+            Transaction.business_date < business_date,
+        )
+    )
+    latest_prior_closing = db.scalar(
+        select(DailyClosing)
+        .where(
+            DailyClosing.user_id == user_id,
+            DailyClosing.business_date < business_date,
+        )
+        .order_by(DailyClosing.business_date.desc())
+        .limit(1)
+    )
+
+    prior_candidates = [
+        d
+        for d in (
+            latest_prior_tx_date,
+            latest_prior_closing.business_date if latest_prior_closing is not None else None,
+        )
+        if d is not None
+    ]
+    if not prior_candidates:
+        return "first_day", None, None, None
+
+    most_recent_prior_date = max(prior_candidates)
+    if (
+        latest_prior_closing is not None
+        and latest_prior_closing.business_date == most_recent_prior_date
+        and latest_prior_closing.status == ClosingStatus.CLOSED.value
+        and latest_prior_closing.counted_cash is not None
+    ):
+        return (
+            "carried_forward",
+            quantize_money(latest_prior_closing.counted_cash),
+            latest_prior_closing.business_date,
+            None,
+        )
+
+    return "previous_day_open", None, None, most_recent_prior_date
+
+
+def _build_closed_response(closing: DailyClosing) -> DailyClosingResponse:
+    difference = (
+        quantize_money(closing.difference_snapshot)
+        if closing.difference_snapshot is not None
+        else None
+    )
+    return DailyClosingResponse(
+        business_date=closing.business_date,
+        status=ClosingStatus.CLOSED,
+        opening_cash_status="set",
+        opening_cash=quantize_money(closing.opening_cash),
+        cash_income=quantize_money(closing.cash_income_snapshot),
+        cash_expenses=quantize_money(closing.cash_expenses_snapshot),
+        expected_cash=quantize_money(closing.expected_cash_snapshot),
+        counted_cash=quantize_money(closing.counted_cash),
+        difference=difference,
+        difference_status=_interpret_difference(difference),
+        card_income=quantize_money(closing.card_income_snapshot),
+        card_expenses=quantize_money(closing.card_expenses_snapshot),
+        mobile_money_income=quantize_money(closing.mobile_money_income_snapshot),
+        mobile_money_expenses=quantize_money(closing.mobile_money_expenses_snapshot),
+        digital_income=quantize_money(closing.digital_income_snapshot),
+        digital_expenses=quantize_money(closing.digital_expenses_snapshot),
+        closed_at=closing.closed_at,
+    )
+
+
+def _build_open_response(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+    existing: DailyClosing | None,
+) -> DailyClosingResponse:
+    opening_status, opening_cash, carried_from_date, previous_open_date = (
+        _resolve_opening_cash_state(
+            db,
+            user_id=user_id,
+            business_date=business_date,
+            existing=existing,
+        )
+    )
+    summary = calculate_daily_summary(db, user_id=user_id, business_date=business_date)
+
+    expected_cash = (
+        quantize_money(opening_cash + summary.cash_income - summary.cash_expenses)
+        if opening_cash is not None
+        else None
+    )
+    counted_cash = (
+        quantize_money(existing.counted_cash)
+        if existing is not None and existing.counted_cash is not None
+        else None
+    )
+    difference = (
+        quantize_money(counted_cash - expected_cash)
+        if counted_cash is not None and expected_cash is not None
+        else None
+    )
+    digital_income = quantize_money(summary.card_income + summary.mobile_money_income)
+    digital_expenses = quantize_money(summary.card_expenses + summary.mobile_money_expenses)
+
+    return DailyClosingResponse(
+        business_date=business_date,
+        status=ClosingStatus.OPEN,
+        opening_cash_status=opening_status,
+        carried_from_date=carried_from_date,
+        previous_open_date=previous_open_date,
+        opening_cash=opening_cash,
+        cash_income=summary.cash_income,
+        cash_expenses=summary.cash_expenses,
+        expected_cash=expected_cash,
+        counted_cash=counted_cash,
+        difference=difference,
+        difference_status=_interpret_difference(difference),
+        card_income=summary.card_income,
+        card_expenses=summary.card_expenses,
+        mobile_money_income=summary.mobile_money_income,
+        mobile_money_expenses=summary.mobile_money_expenses,
+        digital_income=digital_income,
+        digital_expenses=digital_expenses,
+        closed_at=None,
+    )
+
+
+def get_daily_closing(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+) -> DailyClosingResponse:
+    """Return closing snapshot if closed, or live reconciliation calculations if open."""
+    existing = db.scalar(
+        select(DailyClosing).where(
+            DailyClosing.user_id == user_id,
+            DailyClosing.business_date == business_date,
+        )
+    )
+    if existing is not None and existing.status == ClosingStatus.CLOSED.value:
+        return _build_closed_response(existing)
+    return _build_open_response(
+        db,
+        user_id=user_id,
+        business_date=business_date,
+        existing=existing,
+    )
+
+
+def update_opening_cash(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+    opening_cash: Decimal,
+) -> DailyClosingResponse:
+    """Set or update opening cash while the business day is open."""
+    locked = ensure_days_open(db, user_id=user_id, business_dates=[business_date])
+    existing = locked.get(business_date)
+
+    normalized = quantize_money(opening_cash)
+    if existing is None:
+        existing = DailyClosing(
+            user_id=user_id,
+            business_date=business_date,
+            status=ClosingStatus.OPEN.value,
+            opening_cash=normalized,
+        )
+        db.add(existing)
+    else:
+        existing.opening_cash = normalized
+
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+    db.refresh(existing)
+    return _build_open_response(
+        db,
+        user_id=user_id,
+        business_date=business_date,
+        existing=existing,
+    )
+
+
+def _resolve_opening_cash_for_mutation(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+    existing: DailyClosing | None,
+    explicit_opening_cash: Decimal | None,
+) -> Decimal:
+    if explicit_opening_cash is not None:
+        return quantize_money(explicit_opening_cash)
+
+    state, resolved_amount, _carried, previous_open = _resolve_opening_cash_state(
+        db,
+        user_id=user_id,
+        business_date=business_date,
+        existing=existing,
+    )
+    if resolved_amount is not None:
+        return resolved_amount
+
+    if state == "previous_day_open" and previous_open is not None:
+        raise OpeningCashRequiredError(
+            f"Previous recorded business day ({previous_open.isoformat()}) is still open. "
+            "Close it first or enter an opening cash balance explicitly."
+        )
+    raise OpeningCashRequiredError(
+        "Please enter an opening cash balance before counting or closing this business day."
+    )
+
+
+def update_counted_cash(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+    counted_cash: Decimal,
+    opening_cash: Decimal | None = None,
+) -> DailyClosingResponse:
+    """Save counted physical cash draft while the business day is open."""
+    locked = ensure_days_open(db, user_id=user_id, business_dates=[business_date])
+    existing = locked.get(business_date)
+
+    resolved_opening = _resolve_opening_cash_for_mutation(
+        db,
+        user_id=user_id,
+        business_date=business_date,
+        existing=existing,
+        explicit_opening_cash=opening_cash,
+    )
+    normalized_counted = quantize_money(counted_cash)
+
+    if existing is None:
+        existing = DailyClosing(
+            user_id=user_id,
+            business_date=business_date,
+            status=ClosingStatus.OPEN.value,
+            opening_cash=resolved_opening,
+            counted_cash=normalized_counted,
+        )
+        db.add(existing)
+    else:
+        existing.opening_cash = resolved_opening
+        existing.counted_cash = normalized_counted
+
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+    db.refresh(existing)
+    return _build_open_response(
+        db,
+        user_id=user_id,
+        business_date=business_date,
+        existing=existing,
+    )
+
+
+def close_business_day(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+    counted_cash: Decimal,
+    opening_cash: Decimal | None = None,
+) -> DailyClosingResponse:
+    """Atomically compute and store the closing snapshot and lock the business day."""
+    locked = ensure_days_open(db, user_id=user_id, business_dates=[business_date])
+    existing = locked.get(business_date)
+
+    resolved_opening = _resolve_opening_cash_for_mutation(
+        db,
+        user_id=user_id,
+        business_date=business_date,
+        existing=existing,
+        explicit_opening_cash=opening_cash,
+    )
+
+    summary = calculate_daily_summary(db, user_id=user_id, business_date=business_date)
+    expected_cash = quantize_money(
+        resolved_opening + summary.cash_income - summary.cash_expenses
+    )
+    normalized_counted = quantize_money(counted_cash)
+    difference = quantize_money(normalized_counted - expected_cash)
+    digital_income = quantize_money(summary.card_income + summary.mobile_money_income)
+    digital_expenses = quantize_money(summary.card_expenses + summary.mobile_money_expenses)
+    now_utc = datetime.now(UTC)
+
+    if existing is None:
+        existing = DailyClosing(
+            user_id=user_id,
+            business_date=business_date,
+            status=ClosingStatus.CLOSED.value,
+            opening_cash=resolved_opening,
+            counted_cash=normalized_counted,
+        )
+        db.add(existing)
+    else:
+        existing.status = ClosingStatus.CLOSED.value
+        existing.opening_cash = resolved_opening
+        existing.counted_cash = normalized_counted
+
+    existing.cash_income_snapshot = summary.cash_income
+    existing.cash_expenses_snapshot = summary.cash_expenses
+    existing.card_income_snapshot = summary.card_income
+    existing.card_expenses_snapshot = summary.card_expenses
+    existing.mobile_money_income_snapshot = summary.mobile_money_income
+    existing.mobile_money_expenses_snapshot = summary.mobile_money_expenses
+    existing.digital_income_snapshot = digital_income
+    existing.digital_expenses_snapshot = digital_expenses
+    existing.expected_cash_snapshot = expected_cash
+    existing.difference_snapshot = difference
+    existing.closed_at = now_utc
+
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+    db.refresh(existing)
+    return _build_closed_response(existing)
+
+
+def reopen_business_day(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+) -> DailyClosingResponse:
+    """Explicitly reopen a closed business day and clear its authoritative closing snapshot."""
+    locked = acquire_user_day_lock(db, user_id=user_id, business_dates=[business_date])
+    existing = locked.get(business_date)
+    if existing is None or existing.status != ClosingStatus.CLOSED.value:
+        raise BusinessDayNotClosedError(
+            f"Business day {business_date.isoformat()} is not currently closed."
+        )
+
+    existing.status = ClosingStatus.OPEN.value
+    existing.cash_income_snapshot = None
+    existing.cash_expenses_snapshot = None
+    existing.card_income_snapshot = None
+    existing.card_expenses_snapshot = None
+    existing.mobile_money_income_snapshot = None
+    existing.mobile_money_expenses_snapshot = None
+    existing.digital_income_snapshot = None
+    existing.digital_expenses_snapshot = None
+    existing.expected_cash_snapshot = None
+    existing.difference_snapshot = None
+    existing.closed_at = None
+
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+    db.refresh(existing)
+    return _build_open_response(
+        db,
+        user_id=user_id,
+        business_date=business_date,
+        existing=existing,
+    )

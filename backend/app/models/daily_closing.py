@@ -59,6 +59,14 @@ class DailyClosing(Base):
     # Latest-closing snapshot fields (populated on close, replaced on re-close)
     cash_income_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     cash_expenses_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    card_income_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    card_expenses_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    mobile_money_income_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 2), nullable=True
+    )
+    mobile_money_expenses_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 2), nullable=True
+    )
     digital_income_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     digital_expenses_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     expected_cash_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)

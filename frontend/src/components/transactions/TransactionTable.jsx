@@ -2,7 +2,13 @@ import { Eye, Pencil, Trash2 } from "lucide-react";
 import { formatCurrency, formatTime12h } from "../../utils/formatters";
 import { CategoryBadge, PaymentMethodBadge, TypeLabel } from "../common/Badge";
 
-export default function TransactionTable({ transactions, onView, onEdit, onDelete }) {
+export default function TransactionTable({
+  transactions,
+  locked = false,
+  onView,
+  onEdit,
+  onDelete,
+}) {
   return (
     <div className="hidden md:block rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
       <div className="overflow-x-auto">
@@ -60,17 +66,19 @@ export default function TransactionTable({ transactions, onView, onEdit, onDelet
                     </button>
                     <button
                       type="button"
+                      disabled={locked}
                       aria-label={`Edit ${tx.description}`}
                       onClick={() => onEdit(tx)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none transition-colors"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
+                      disabled={locked}
                       aria-label={`Delete ${tx.description}`}
                       onClick={() => onDelete(tx)}
-                      className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors"
+                      className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 disabled:opacity-35 disabled:pointer-events-none transition-colors"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>

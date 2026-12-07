@@ -13,6 +13,7 @@ from app.schemas.transaction import (
     TransactionResponse,
     TransactionUpdate,
 )
+from app.services.closing_service import BusinessDayClosedError
 from app.services.transaction_service import (
     TransactionNotFoundError,
     create_transaction,
@@ -81,7 +82,13 @@ def create_user_transaction(
     db: Session = Depends(get_db),
 ) -> TransactionResponse:
     """Create a new transaction owned by the authenticated user."""
-    tx = create_transaction(db, user_id=current_user.id, payload=payload)
+    try:
+        tx = create_transaction(db, user_id=current_user.id, payload=payload)
+    except BusinessDayClosedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     return TransactionResponse.model_validate(tx)
 
 
@@ -105,6 +112,11 @@ def update_user_transaction(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
+    except BusinessDayClosedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     return TransactionResponse.model_validate(tx)
 
 
@@ -124,6 +136,11 @@ def delete_user_transaction(
     except TransactionNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except BusinessDayClosedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

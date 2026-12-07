@@ -2,7 +2,13 @@ import { Eye, Pencil, Trash2 } from "lucide-react";
 import { formatCurrency, formatTime12h } from "../../utils/formatters";
 import { PaymentMethodBadge } from "../common/Badge";
 
-export default function TransactionCardList({ transactions, onView, onEdit, onDelete }) {
+export default function TransactionCardList({
+  transactions,
+  locked = false,
+  onView,
+  onEdit,
+  onDelete,
+}) {
   return (
     <div className="md:hidden space-y-3">
       {transactions.map((tx) => {
@@ -51,17 +57,19 @@ export default function TransactionCardList({ transactions, onView, onEdit, onDe
                 </button>
                 <button
                   type="button"
+                  disabled={locked}
                   aria-label={`Edit ${tx.description}`}
                   onClick={() => onEdit(tx)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none"
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
+                  disabled={locked}
                   aria-label={`Delete ${tx.description}`}
                   onClick={() => onDelete(tx)}
-                  className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50"
+                  className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 disabled:opacity-35 disabled:pointer-events-none"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>

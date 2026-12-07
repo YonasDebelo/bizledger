@@ -4,6 +4,7 @@ import { CategoryBadge, PaymentMethodBadge, StatusBadge, TypeLabel } from "../co
 
 export default function TransactionDetailModal({
   transaction,
+  locked = false,
   loading = false,
   error = "",
   onClose,
@@ -105,16 +106,18 @@ export default function TransactionDetailModal({
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={locked}
                   onClick={() => onDelete(transaction)}
-                  className="rounded-xl border border-red-200 text-red-600 hover:bg-red-50 px-3.5 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                  className="rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:pointer-events-none px-3.5 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
                 >
                   <Trash2 className="h-4 w-4" />
                   <span>Delete</span>
                 </button>
                 <button
                   type="button"
+                  disabled={locked}
                   onClick={() => onEdit(transaction)}
-                  className="rounded-xl bg-brand-blue hover:bg-brand-blueHover text-white px-4 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                  className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-40 disabled:pointer-events-none text-white px-4 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
                 >
                   <Pencil className="h-4 w-4" />
                   <span>Edit</span>

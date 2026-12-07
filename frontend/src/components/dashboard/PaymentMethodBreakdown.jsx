@@ -1,4 +1,4 @@
-import { Banknote, CreditCard, Info, Smartphone } from "lucide-react";
+import { Banknote, CreditCard, Smartphone } from "lucide-react";
 import { formatCurrency } from "../../utils/formatters";
 
 const METHODS = [
@@ -34,13 +34,11 @@ const METHODS = [
 export default function PaymentMethodBreakdown({ summary }) {
   return (
     <section className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">Payment method summary</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Authoritative income and expense totals by payment channel
-          </p>
-        </div>
+      <div>
+        <h2 className="text-base font-bold text-slate-900">Payment method summary</h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Authoritative income and expense totals by payment channel
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -75,13 +73,6 @@ export default function PaymentMethodBreakdown({ summary }) {
             </div>
           </div>
         ))}
-      </div>
-
-      <div className="rounded-xl bg-blue-50 border border-blue-100 px-4 py-2.5 flex items-start gap-2.5 text-xs text-brand-navy">
-        <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" />
-        <span>
-          Opening cash balances and physical cash reconciliation will be connected in Phase 5.
-        </span>
       </div>
     </section>
   );

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models.transaction import PaymentMethod, Transaction, TransactionStatus, TransactionType
 from app.schemas.transaction import TransactionCreate, TransactionUpdate
+from app.services.closing_service import acquire_user_day_lock, ensure_days_open
 
 
 class TransactionNotFoundError(Exception):
@@ -93,6 +94,8 @@ def create_transaction(
     payload: TransactionCreate,
 ) -> Transaction:
     """Persist a new ledger transaction owned exclusively by user_id."""
+    ensure_days_open(db, user_id=user_id, business_dates=[payload.business_date])
+
     tx = Transaction(
         user_id=user_id,
         business_date=payload.business_date,
@@ -121,8 +124,20 @@ def update_transaction(
     transaction_id: int,
     payload: TransactionUpdate,
 ) -> Transaction:
-    """Update an existing transaction owned by user_id."""
+    """Update an existing transaction owned by user_id while both dates remain open."""
+    acquire_user_day_lock(db, user_id=user_id, business_dates=[])
     tx = get_transaction(db, user_id=user_id, transaction_id=transaction_id)
+    ensure_days_open(
+        db,
+        user_id=user_id,
+        business_dates=[tx.business_date, payload.business_date],
+    )
+    tx = db.scalar(
+        _scoped_query(user_id).where(Transaction.id == transaction_id).with_for_update()
+    )
+    if tx is None:
+        raise TransactionNotFoundError("Transaction not found.")
+
     tx.type = payload.type.value
     tx.description = payload.description
     tx.category = payload.category
@@ -140,8 +155,16 @@ def update_transaction(
 
 
 def delete_transaction(db: Session, *, user_id: int, transaction_id: int) -> None:
-    """Delete a transaction owned by user_id."""
+    """Delete a transaction owned by user_id while its business date remains open."""
+    acquire_user_day_lock(db, user_id=user_id, business_dates=[])
     tx = get_transaction(db, user_id=user_id, transaction_id=transaction_id)
+    ensure_days_open(db, user_id=user_id, business_dates=[tx.business_date])
+    tx = db.scalar(
+        _scoped_query(user_id).where(Transaction.id == transaction_id).with_for_update()
+    )
+    if tx is None:
+        raise TransactionNotFoundError("Transaction not found.")
+
     db.delete(tx)
     try:
         db.commit()
