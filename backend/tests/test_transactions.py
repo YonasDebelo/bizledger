@@ -201,12 +201,29 @@ def test_transaction_validation_rejects_invalid_amounts_types_and_methods(client
     )
     assert bad_method.status_code == 422
 
-    blank_desc = client.post(
-        "/api/transactions",
-        headers={"X-CSRF-Token": csrf},
-        json={**base, "description": "   "},
-    )
-    assert blank_desc.status_code == 422
+    for bad_desc in ("", "   ", "x" * 256):
+        desc_resp = client.post(
+            "/api/transactions",
+            headers={"X-CSRF-Token": csrf},
+            json={**base, "description": bad_desc},
+        )
+        assert desc_resp.status_code == 422
+
+    for bad_date in ("2025-02-30", "2025/05/20", "not-a-date", ""):
+        date_resp = client.post(
+            "/api/transactions",
+            headers={"X-CSRF-Token": csrf},
+            json={**base, "business_date": bad_date},
+        )
+        assert date_resp.status_code == 422
+
+    for bad_time in ("25:00", "11:75", "not-a-time"):
+        time_resp = client.post(
+            "/api/transactions",
+            headers={"X-CSRF-Token": csrf},
+            json={**base, "transaction_time": bad_time},
+        )
+        assert time_resp.status_code == 422
 
 
 def test_transaction_requires_auth_and_csrf(client: TestClient) -> None:

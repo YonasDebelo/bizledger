@@ -32,7 +32,7 @@ def upgrade() -> None:
             WHEN 'Cash' THEN 'cash'
             WHEN 'Card' THEN 'card'
             WHEN 'Mobile Money' THEN 'mobile_money'
-            ELSE LOWER(REPLACE(payment_method, ' ', '_'))
+            ELSE payment_method
         END
         """
     )
