@@ -37,9 +37,9 @@ export default function PaginationBar({
             aria-label="Previous page"
             disabled={page <= 1}
             onClick={() => onPageChange(page - 1)}
-            className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center"
+            className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue flex items-center justify-center"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
 
           {pageNumbers.map((num, index) => {
@@ -47,11 +47,13 @@ export default function PaginationBar({
             const showGap = prev !== undefined && num - prev > 1;
             return (
               <span key={num} className="inline-flex items-center gap-1.5">
-                {showGap && <span className="px-1 text-slate-400 text-xs">...</span>}
+                {showGap && <span className="px-1 text-slate-500 text-xs">...</span>}
                 <button
                   type="button"
+                  aria-current={num === page ? "page" : undefined}
+                  aria-label={`Page ${num}`}
                   onClick={() => onPageChange(num)}
-                  className={`h-8 min-w-[2rem] px-2 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`h-8 min-w-[2rem] px-2 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
                     num === page
                       ? "bg-brand-blue text-white"
                       : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -68,9 +70,9 @@ export default function PaginationBar({
             aria-label="Next page"
             disabled={page >= totalPages}
             onClick={() => onPageChange(page + 1)}
-            className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center"
+            className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue flex items-center justify-center"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </nav>
 

@@ -589,3 +589,131 @@ def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
             cleanup_db.delete(target)
             cleanup_db.commit()
         cleanup_db.close()
+
+
+def test_opening_balance_provenance_transitions_from_carried_forward_to_set(
+    client: TestClient,
+) -> None:
+    csrf = _register_and_get_csrf(client, "provenance@example.com")
+
+    day1 = "2025-05-20"
+    day2 = "2025-05-21"
+
+    close_day1 = client.post(
+        f"/api/closings/{day1}/close",
+        headers={"X-CSRF-Token": csrf},
+        json={"opening_cash": "4000.00", "counted_cash": "5000.00"},
+    )
+    assert close_day1.status_code == 200
+    assert close_day1.json()["opening_cash_status"] == "set"
+
+    get_day2_initial = client.get(f"/api/closings/{day2}")
+    assert get_day2_initial.status_code == 200
+    initial_data = get_day2_initial.json()
+    assert initial_data["opening_cash_status"] == "carried_forward"
+    assert initial_data["carried_from_date"] == day1
+    assert initial_data["opening_cash"] == "5000.00"
+    assert initial_data["opening_cash_mismatch"] is False
+
+    # Persisting Day 2 (e.g. saving counted cash) converts provenance to 'set'
+    save_day2 = client.put(
+        f"/api/closings/{day2}/counted-cash",
+        headers={"X-CSRF-Token": csrf},
+        json={"counted_cash": "5000.00"},
+    )
+    assert save_day2.status_code == 200
+    saved_data = save_day2.json()
+    assert saved_data["opening_cash_status"] == "set"
+    assert saved_data["carried_from_date"] is None
+    assert saved_data["opening_cash"] == "5000.00"
+    assert saved_data["opening_cash_mismatch"] is False
+
+    reload_day2 = client.get(f"/api/closings/{day2}")
+    assert reload_day2.status_code == 200
+    assert reload_day2.json()["opening_cash_status"] == "set"
+    assert reload_day2.json()["carried_from_date"] is None
+    assert reload_day2.json()["opening_cash"] == "5000.00"
+
+
+def test_reopening_prior_day_preserves_downstream_opening_cash_and_flags_nonblocking_mismatch(
+    client: TestClient,
+) -> None:
+    csrf = _register_and_get_csrf(client, "advisory@example.com")
+
+    day_a = "2025-05-20"
+    day_b = "2025-05-21"
+    day_c = "2025-05-22"
+
+    assert (
+        client.post(
+            f"/api/closings/{day_a}/close",
+            headers={"X-CSRF-Token": csrf},
+            json={"opening_cash": "7000.00", "counted_cash": "7200.00"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/closings/{day_b}/close",
+            headers={"X-CSRF-Token": csrf},
+            json={"counted_cash": "7200.00"},
+        ).status_code
+        == 200
+    )
+    _add_tx(client, csrf, business_date=day_c, amount="100.00")
+    assert (
+        client.post(
+            f"/api/closings/{day_c}/close",
+            headers={"X-CSRF-Token": csrf},
+            json={"counted_cash": "7300.00"},
+        ).status_code
+        == 200
+    )
+
+    # Reopen Day A, correct counted cash to 7500.00, and re-close Day A
+    assert (
+        client.post(f"/api/closings/{day_a}/reopen", headers={"X-CSRF-Token": csrf}).status_code
+        == 200
+    )
+    reclose_a = client.post(
+        f"/api/closings/{day_a}/close",
+        headers={"X-CSRF-Token": csrf},
+        json={"counted_cash": "7500.00"},
+    )
+    assert reclose_a.status_code == 200
+
+    # Day B keeps historical 7200.00 opening balance and reports non-blocking mismatch advisory
+    get_b = client.get(f"/api/closings/{day_b}")
+    assert get_b.status_code == 200
+    b_data = get_b.json()
+    assert b_data["opening_cash"] == "7200.00"
+    assert b_data["opening_cash_status"] == "set"
+    assert b_data["opening_cash_mismatch"] is True
+    assert b_data["prior_closed_date"] == day_a
+    assert b_data["prior_closed_counted_cash"] == "7500.00"
+
+    # Day C retains its historical 7200.00 opening balance (matching Day B's 7200.00 counted cash)
+    get_c = client.get(f"/api/closings/{day_c}")
+    assert get_c.status_code == 200
+    c_data = get_c.json()
+    assert c_data["opening_cash"] == "7200.00"
+    assert c_data["opening_cash_mismatch"] is False
+
+    # Reopening Day B does not block editing or closing even while mismatch exists
+    reopen_b = client.post(
+        f"/api/closings/{day_b}/reopen", headers={"X-CSRF-Token": csrf}
+    )
+    assert reopen_b.status_code == 200
+    assert reopen_b.json()["opening_cash_mismatch"] is True
+
+    reclose_b = client.post(
+        f"/api/closings/{day_b}/close",
+        headers={"X-CSRF-Token": csrf},
+        json={"counted_cash": "7250.00"},
+    )
+    assert reclose_b.status_code == 200
+    reclosed_b_data = reclose_b.json()
+    assert reclosed_b_data["status"] == "closed"
+    assert reclosed_b_data["opening_cash"] == "7200.00"
+    assert reclosed_b_data["opening_cash_mismatch"] is True
+    assert reclosed_b_data["prior_closed_counted_cash"] == "7500.00"

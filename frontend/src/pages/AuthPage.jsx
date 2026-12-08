@@ -105,25 +105,31 @@ export default function AuthPage() {
     <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-[440px] rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
         {/* Top Tab Bar matching Pages 7–10 & 14 */}
-        <div className="grid grid-cols-2 border-b border-slate-200">
+        <div role="tablist" aria-label="Authentication mode" className="grid grid-cols-2 border-b border-slate-200">
           <button
             type="button"
+            role="tab"
+            id="tab-login"
+            aria-selected={mode === "login"}
             onClick={() => switchMode("login")}
-            className={`py-4 text-sm font-semibold transition-colors border-b-2 ${
+            className={`py-4 text-sm font-semibold transition-colors border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue ${
               mode === "login"
                 ? "text-brand-navy border-brand-blue"
-                : "text-slate-500 border-transparent hover:text-slate-700"
+                : "text-slate-600 border-transparent hover:text-slate-800"
             }`}
           >
             Login
           </button>
           <button
             type="button"
+            role="tab"
+            id="tab-register"
+            aria-selected={mode === "register"}
             onClick={() => switchMode("register")}
-            className={`py-4 text-sm font-semibold transition-colors border-b-2 ${
+            className={`py-4 text-sm font-semibold transition-colors border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue ${
               mode === "register"
                 ? "text-brand-navy border-brand-blue"
-                : "text-slate-500 border-transparent hover:text-slate-700"
+                : "text-slate-600 border-transparent hover:text-slate-800"
             }`}
           >
             Create account
@@ -133,7 +139,7 @@ export default function AuthPage() {
         <div className="p-7 sm:p-8">
           <div className="text-center mb-6">
             <h1 className="text-2xl font-bold tracking-tight text-brand-navy">BizLedger</h1>
-            <p className="mt-1.5 text-sm text-slate-500">
+            <p className="mt-1.5 text-sm text-slate-600">
               {mode === "login"
                 ? "Sign in to continue to your account"
                 : "Create your store account"}
@@ -150,6 +156,8 @@ export default function AuthPage() {
                   id="login-email"
                   type="email"
                   autoComplete="email"
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? "login-email-error" : undefined}
                   value={loginForm.email}
                   onChange={(e) => {
                     setLoginForm({ ...loginForm, email: e.target.value });
@@ -163,7 +171,9 @@ export default function AuthPage() {
                   }`}
                 />
                 {fieldErrors.email && (
-                  <p className="mt-1.5 text-xs text-red-600">{fieldErrors.email}</p>
+                  <p id="login-email-error" role="alert" className="mt-1.5 text-xs text-red-600">
+                    {fieldErrors.email}
+                  </p>
                 )}
               </div>
 
@@ -176,6 +186,10 @@ export default function AuthPage() {
                     id="login-password"
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
+                    aria-invalid={Boolean(fieldErrors.password || serverError)}
+                    aria-describedby={
+                      fieldErrors.password || serverError ? "login-password-error" : undefined
+                    }
                     value={loginForm.password}
                     onChange={(e) => {
                       setLoginForm({ ...loginForm, password: e.target.value });
@@ -192,13 +206,13 @@ export default function AuthPage() {
                     type="button"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-500 hover:text-slate-700 rounded-r-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
                 {(fieldErrors.password || serverError) && (
-                  <p className="mt-1.5 text-xs text-red-600">
+                  <p id="login-password-error" role="alert" className="mt-1.5 text-xs text-red-600">
                     {fieldErrors.password || serverError}
                   </p>
                 )}
@@ -217,7 +231,7 @@ export default function AuthPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 transition-colors flex items-center justify-center gap-2"
+                className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>Log in</span>
@@ -225,14 +239,14 @@ export default function AuthPage() {
 
               <div className="relative py-1 flex items-center">
                 <div className="flex-grow border-t border-slate-200" />
-                <span className="px-3 text-xs text-slate-400">or</span>
+                <span className="px-3 text-xs text-slate-500">or</span>
                 <div className="flex-grow border-t border-slate-200" />
               </div>
 
               <button
                 type="button"
                 onClick={() => switchMode("register")}
-                className="w-full rounded-xl border border-brand-blue text-brand-blue hover:bg-blue-50/60 font-semibold text-sm py-2.5 px-4 transition-colors"
+                className="w-full rounded-xl border border-brand-blue text-brand-blue hover:bg-blue-50/60 font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
               >
                 Create account
               </button>
@@ -247,6 +261,8 @@ export default function AuthPage() {
                   id="reg-name"
                   type="text"
                   autoComplete="name"
+                  aria-invalid={Boolean(fieldErrors.full_name)}
+                  aria-describedby={fieldErrors.full_name ? "reg-name-error" : undefined}
                   value={registerForm.full_name}
                   onChange={(e) => {
                     setRegisterForm({ ...registerForm, full_name: e.target.value });
@@ -260,7 +276,9 @@ export default function AuthPage() {
                   }`}
                 />
                 {fieldErrors.full_name && (
-                  <p className="mt-1.5 text-xs text-red-600">{fieldErrors.full_name}</p>
+                  <p id="reg-name-error" role="alert" className="mt-1.5 text-xs text-red-600">
+                    {fieldErrors.full_name}
+                  </p>
                 )}
               </div>
 
@@ -271,6 +289,8 @@ export default function AuthPage() {
                 <input
                   id="reg-store"
                   type="text"
+                  aria-invalid={Boolean(fieldErrors.store_name)}
+                  aria-describedby={fieldErrors.store_name ? "reg-store-error" : undefined}
                   value={registerForm.store_name}
                   onChange={(e) => {
                     setRegisterForm({ ...registerForm, store_name: e.target.value });
@@ -284,7 +304,9 @@ export default function AuthPage() {
                   }`}
                 />
                 {fieldErrors.store_name && (
-                  <p className="mt-1.5 text-xs text-red-600">{fieldErrors.store_name}</p>
+                  <p id="reg-store-error" role="alert" className="mt-1.5 text-xs text-red-600">
+                    {fieldErrors.store_name}
+                  </p>
                 )}
               </div>
 
@@ -296,6 +318,8 @@ export default function AuthPage() {
                   id="reg-email"
                   type="email"
                   autoComplete="email"
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? "reg-email-error" : undefined}
                   value={registerForm.email}
                   onChange={(e) => {
                     setRegisterForm({ ...registerForm, email: e.target.value });
@@ -309,7 +333,9 @@ export default function AuthPage() {
                   }`}
                 />
                 {fieldErrors.email && (
-                  <p className="mt-1.5 text-xs text-red-600">{fieldErrors.email}</p>
+                  <p id="reg-email-error" role="alert" className="mt-1.5 text-xs text-red-600">
+                    {fieldErrors.email}
+                  </p>
                 )}
               </div>
 
@@ -322,6 +348,8 @@ export default function AuthPage() {
                     id="reg-password"
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? "reg-password-error" : undefined}
                     value={registerForm.password}
                     onChange={(e) => {
                       setRegisterForm({ ...registerForm, password: e.target.value });
@@ -338,22 +366,28 @@ export default function AuthPage() {
                     type="button"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-500 hover:text-slate-700 rounded-r-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
                 {fieldErrors.password && (
-                  <p className="mt-1.5 text-xs text-red-600">{fieldErrors.password}</p>
+                  <p id="reg-password-error" role="alert" className="mt-1.5 text-xs text-red-600">
+                    {fieldErrors.password}
+                  </p>
                 )}
               </div>
 
-              {serverError && <p className="text-xs text-red-600">{serverError}</p>}
+              {serverError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {serverError}
+                </p>
+              )}
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 transition-colors flex items-center justify-center gap-2"
+                className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>Create account</span>

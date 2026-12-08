@@ -154,16 +154,65 @@ def _resolve_opening_cash_state(
     return "previous_day_open", None, None, most_recent_prior_date
 
 
-def _build_closed_response(closing: DailyClosing) -> DailyClosingResponse:
+def _get_prior_closed_mismatch(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date,
+    existing: DailyClosing | None,
+) -> tuple[date | None, Decimal | None, bool]:
+    """Compare a persisted day's opening cash against the most recent prior closed day's counted cash."""
+    if existing is None:
+        return None, None, False
+
+    prior_closed = db.scalar(
+        select(DailyClosing)
+        .where(
+            DailyClosing.user_id == user_id,
+            DailyClosing.business_date < business_date,
+            DailyClosing.status == ClosingStatus.CLOSED.value,
+            DailyClosing.counted_cash.is_not(None),
+        )
+        .order_by(DailyClosing.business_date.desc())
+        .limit(1)
+    )
+    if prior_closed is None or prior_closed.counted_cash is None:
+        return None, None, False
+
+    saved_opening = quantize_money(existing.opening_cash)
+    prior_counted = quantize_money(prior_closed.counted_cash)
+    if saved_opening == prior_counted:
+        return None, None, False
+
+    return prior_closed.business_date, prior_counted, True
+
+
+def _build_closed_response(
+    db: Session,
+    *,
+    user_id: int,
+    closing: DailyClosing,
+) -> DailyClosingResponse:
     difference = (
         quantize_money(closing.difference_snapshot)
         if closing.difference_snapshot is not None
         else None
     )
+    prior_closed_date, prior_closed_counted_cash, opening_cash_mismatch = (
+        _get_prior_closed_mismatch(
+            db,
+            user_id=user_id,
+            business_date=closing.business_date,
+            existing=closing,
+        )
+    )
     return DailyClosingResponse(
         business_date=closing.business_date,
         status=ClosingStatus.CLOSED,
         opening_cash_status="set",
+        prior_closed_date=prior_closed_date,
+        prior_closed_counted_cash=prior_closed_counted_cash,
+        opening_cash_mismatch=opening_cash_mismatch,
         opening_cash=quantize_money(closing.opening_cash),
         cash_income=quantize_money(closing.cash_income_snapshot),
         cash_expenses=quantize_money(closing.cash_expenses_snapshot),
@@ -215,6 +264,14 @@ def _build_open_response(
     )
     digital_income = quantize_money(summary.card_income + summary.mobile_money_income)
     digital_expenses = quantize_money(summary.card_expenses + summary.mobile_money_expenses)
+    prior_closed_date, prior_closed_counted_cash, opening_cash_mismatch = (
+        _get_prior_closed_mismatch(
+            db,
+            user_id=user_id,
+            business_date=business_date,
+            existing=existing,
+        )
+    )
 
     return DailyClosingResponse(
         business_date=business_date,
@@ -222,6 +279,9 @@ def _build_open_response(
         opening_cash_status=opening_status,
         carried_from_date=carried_from_date,
         previous_open_date=previous_open_date,
+        prior_closed_date=prior_closed_date,
+        prior_closed_counted_cash=prior_closed_counted_cash,
+        opening_cash_mismatch=opening_cash_mismatch,
         opening_cash=opening_cash,
         cash_income=summary.cash_income,
         cash_expenses=summary.cash_expenses,
@@ -253,7 +313,7 @@ def get_daily_closing(
         )
     )
     if existing is not None and existing.status == ClosingStatus.CLOSED.value:
-        return _build_closed_response(existing)
+        return _build_closed_response(db, user_id=user_id, closing=existing)
     return _build_open_response(
         db,
         user_id=user_id,
@@ -439,7 +499,7 @@ def close_business_day(
         db.rollback()
         raise
     db.refresh(existing)
-    return _build_closed_response(existing)
+    return _build_closed_response(db, user_id=user_id, closing=existing)
 
 
 def reopen_business_day(

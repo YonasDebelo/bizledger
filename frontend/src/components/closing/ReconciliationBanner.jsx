@@ -1,5 +1,9 @@
 import { AlertTriangle, ArrowRight, CheckCircle2, Info } from "lucide-react";
 import { Link } from "react-router-dom";
+import {
+  getOpeningBalanceProvenanceLabel,
+  getOpeningCashMismatchAdvisory,
+} from "../../utils/closingDisplay";
 import { formatBusinessDate, formatCurrency } from "../../utils/formatters";
 
 function StatusBadge({ closing }) {
@@ -48,6 +52,8 @@ export default function ReconciliationBanner({ closing }) {
   const hasCounted = closing.counted_cash !== null;
   const isShortfall = closing.difference_status === "shortfall";
   const isOverage = closing.difference_status === "overage";
+  const provenanceLabel = getOpeningBalanceProvenanceLabel(closing);
+  const mismatchAdvisory = getOpeningCashMismatchAdvisory(closing);
 
   return (
     <section className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
@@ -56,11 +62,7 @@ export default function ReconciliationBanner({ closing }) {
           <h2 className="text-base font-bold text-slate-900">Daily cash reconciliation</h2>
           <StatusBadge closing={closing} />
         </div>
-        {closing.opening_cash_status === "carried_forward" && closing.carried_from_date && (
-          <span className="text-xs text-slate-500">
-            Opening cash carried forward from {formatBusinessDate(closing.carried_from_date)}
-          </span>
-        )}
+        {provenanceLabel && <span className="text-xs text-slate-600">{provenanceLabel}</span>}
       </div>
 
       {/* Desktop horizontal formula matching Page 1 */}
@@ -75,10 +77,10 @@ export default function ReconciliationBanner({ closing }) {
           <span className="text-slate-400 font-semibold mt-5">+</span>
           <div>
             <p className="text-xs text-slate-500">Cash income</p>
-            <p className="mt-1 text-base font-bold text-emerald-600">
+            <p className="mt-1 text-base font-bold text-emerald-700">
               {formatCurrency(closing.cash_income)}
             </p>
-            <p className="text-[11px] text-emerald-600">(Cash only)</p>
+            <p className="text-[11px] text-emerald-700">(Cash only)</p>
           </div>
         </div>
         <div className="col-span-2 flex items-start gap-2">
@@ -106,7 +108,10 @@ export default function ReconciliationBanner({ closing }) {
             {hasCounted ? formatCurrency(closing.counted_cash) : "Not counted"}
           </p>
           {!isClosed && (
-            <Link to="/closing" className="text-xs font-medium text-brand-blue hover:underline">
+            <Link
+              to="/closing"
+              className="text-xs font-medium text-brand-blue hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+            >
               {hasCounted ? "Edit count" : "Enter count"}
             </Link>
           )}
@@ -120,7 +125,7 @@ export default function ReconciliationBanner({ closing }) {
                 isShortfall
                   ? "text-red-600"
                   : isOverage
-                    ? "text-emerald-600"
+                    ? "text-emerald-700"
                     : "text-slate-900"
               }`}
             >
@@ -130,7 +135,7 @@ export default function ReconciliationBanner({ closing }) {
               <span
                 className={`inline-block mt-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
                   isShortfall
-                    ? "bg-red-50 text-red-600"
+                    ? "bg-red-50 text-red-700"
                     : "bg-emerald-50 text-emerald-700"
                 }`}
               >
@@ -185,19 +190,33 @@ export default function ReconciliationBanner({ closing }) {
         </div>
       </div>
 
+      {/* Non-blocking Historical Opening-Balance Advisory */}
+      {mismatchAdvisory && (
+        <div
+          role="note"
+          className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2"
+        >
+          <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <div>
+            <p className="font-semibold">{mismatchAdvisory.title}</p>
+            <p className="mt-0.5">{mismatchAdvisory.message}</p>
+          </div>
+        </div>
+      )}
+
       {/* Contextual Notice + Action Buttons */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex-1">
           {isClosed ? (
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
                 {formatBusinessDate(closing.business_date)} is closed. Transactions are locked.
               </span>
             </div>
           ) : closing.opening_cash_status === "previous_day_open" ? (
             <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 Previous business day ({formatBusinessDate(closing.previous_open_date)}) is still
                 open. Close it first or enter opening cash manually.
@@ -205,19 +224,19 @@ export default function ReconciliationBanner({ closing }) {
             </div>
           ) : !hasOpening ? (
             <div className="rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-2.5 text-xs text-brand-navy flex items-start gap-2">
-              <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" />
+              <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" aria-hidden="true" />
               <span>Enter opening cash in Daily closing to calculate expected physical cash.</span>
             </div>
           ) : isShortfall ? (
             <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
-              <Info className="h-4 w-4 shrink-0 mt-0.5" />
+              <Info className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 There is a cash shortfall. Please review your cash transactions and try recounting.
               </span>
             </div>
           ) : (
             <div className="rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-2.5 text-xs text-brand-navy flex items-start gap-2">
-              <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" />
+              <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" aria-hidden="true" />
               <span>Count physical cash in your drawer and confirm daily closing when ready.</span>
             </div>
           )}
@@ -226,13 +245,13 @@ export default function ReconciliationBanner({ closing }) {
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
           <Link
             to="/closing"
-            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 text-center transition-colors"
+            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
           >
             View closing details
           </Link>
           <Link
             to="/closing"
-            className="rounded-xl bg-brand-blue hover:bg-brand-blueHover px-4 py-2.5 text-sm font-semibold text-white inline-flex items-center justify-center gap-1.5 transition-colors"
+            className="rounded-xl bg-brand-blue hover:bg-brand-blueHover px-4 py-2.5 text-sm font-semibold text-white inline-flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors"
           >
             <span>{isClosed ? "View summary" : "Close business day"}</span>
             <ArrowRight className="h-4 w-4" />

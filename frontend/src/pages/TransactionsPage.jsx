@@ -212,7 +212,7 @@ export default function TransactionsPage() {
             </div>
             <Link
               to="/closing"
-              className="rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 transition-colors"
+              className="rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
             >
               Reopen in Daily closing
             </Link>
@@ -223,7 +223,7 @@ export default function TransactionsPage() {
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full sm:w-64">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
               <input
                 type="search"
                 value={searchInput}
@@ -236,8 +236,9 @@ export default function TransactionsPage() {
 
             <button
               type="button"
+              aria-pressed={typeFilter === "all" && paymentFilter === "all"}
               onClick={() => handleQuickChip("all")}
-              className={`rounded-xl px-3.5 py-2 text-sm font-medium border transition-colors ${
+              className={`rounded-xl px-3.5 py-2 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
                 typeFilter === "all" && paymentFilter === "all"
                   ? "bg-brand-blue border-brand-blue text-white"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -247,8 +248,9 @@ export default function TransactionsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={typeFilter === "income"}
               onClick={() => handleQuickChip("income")}
-              className={`rounded-xl px-3.5 py-2 text-sm font-medium border transition-colors ${
+              className={`rounded-xl px-3.5 py-2 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
                 typeFilter === "income"
                   ? "bg-brand-blue border-brand-blue text-white"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -258,8 +260,9 @@ export default function TransactionsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={typeFilter === "expense"}
               onClick={() => handleQuickChip("expense")}
-              className={`rounded-xl px-3.5 py-2 text-sm font-medium border transition-colors ${
+              className={`rounded-xl px-3.5 py-2 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
                 typeFilter === "expense"
                   ? "bg-brand-blue border-brand-blue text-white"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -269,8 +272,9 @@ export default function TransactionsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={paymentFilter === "cash"}
               onClick={() => handleQuickChip("cash")}
-              className={`rounded-xl px-3.5 py-2 text-sm font-medium border transition-colors ${
+              className={`rounded-xl px-3.5 py-2 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
                 paymentFilter === "cash"
                   ? "bg-brand-blue border-brand-blue text-white"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -283,7 +287,7 @@ export default function TransactionsPage() {
               aria-label="Digital payment filter"
               value={dropdownValue}
               onChange={(e) => handleDigitalDropdownChange(e.target.value)}
-              className={`rounded-xl border px-3 py-2 text-sm font-medium focus:outline-none focus:border-brand-blue ${
+              className={`rounded-xl border px-3 py-2 text-sm font-medium focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/15 ${
                 dropdownValue !== "all"
                   ? "border-brand-blue bg-blue-50/50 text-brand-navy"
                   : "border-slate-200 bg-white text-slate-700"
@@ -300,9 +304,9 @@ export default function TransactionsPage() {
             type="button"
             disabled={dayClosed}
             onClick={openCreateModal}
-            className="w-full lg:w-auto rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm px-4 py-2.5 transition-colors inline-flex items-center justify-center gap-1.5 shrink-0"
+            className="w-full lg:w-auto rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm px-4 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors inline-flex items-center justify-center gap-1.5 shrink-0"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Add transaction</span>
           </button>
         </div>

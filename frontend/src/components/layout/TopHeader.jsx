@@ -42,9 +42,9 @@ export default function TopHeader({ title, onLogout }) {
             type="button"
             aria-label="Log out"
             onClick={onLogout}
-            className="h-8 w-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 flex items-center justify-center"
+            className="h-8 w-8 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue flex items-center justify-center"
           >
-            <LogOut className="h-4 w-4" />
+            <LogOut className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -58,11 +58,12 @@ export default function TopHeader({ title, onLogout }) {
             <button
               type="button"
               onClick={openDatePicker}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors"
+              aria-label={`Change business date (${formatBusinessDate(businessDate)})`}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
             >
-              <Calendar className="h-4 w-4 text-slate-500" />
+              <Calendar className="h-4 w-4 text-slate-500" aria-hidden="true" />
               <span>{formatBusinessDate(businessDate)}</span>
-              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              <ChevronDown className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
             </button>
             <input
               ref={dateInputRef}

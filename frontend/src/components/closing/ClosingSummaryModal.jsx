@@ -1,12 +1,14 @@
+import { useRef } from "react";
 import { Check, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import { useModalAccessibility } from "../../hooks/useModalAccessibility";
 import { formatBusinessDate, formatCurrency } from "../../utils/formatters";
 
 function DifferenceBadge({ status }) {
   if (status === "shortfall") {
     return (
-      <span className="inline-flex items-center rounded-md bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-600">
+      <span className="inline-flex items-center rounded-md bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
         Shortfall
       </span>
     );
@@ -28,8 +30,18 @@ function DifferenceBadge({ status }) {
 export default function ClosingSummaryModal({ open, closing, onClose, onRequestReopen }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const containerRef = useRef(null);
+  const backBtnRef = useRef(null);
+  const isOpen = Boolean(open && closing);
 
-  if (!open || !closing) return null;
+  useModalAccessibility({
+    isOpen,
+    onClose,
+    containerRef,
+    initialFocusRef: backBtnRef,
+  });
+
+  if (!isOpen) return null;
 
   const isShortfall = closing.difference_status === "shortfall";
   const isOverage = closing.difference_status === "overage";
@@ -40,18 +52,25 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
       role="dialog"
       aria-modal="true"
       aria-labelledby="closing-summary-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
     >
-      <div className="w-full max-w-[460px] rounded-2xl bg-white border border-slate-200 shadow-xl p-6 my-auto space-y-5">
+      <div
+        ref={containerRef}
+        tabIndex={-1}
+        className="w-full max-w-[460px] rounded-2xl bg-white border border-slate-200 shadow-xl p-6 my-auto space-y-5 focus:outline-none"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-              <Check className="h-5 w-5" />
+              <Check className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h2 id="closing-summary-title" className="text-lg font-bold text-slate-900">
                 Business day closed
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-600 mt-0.5">
                 {formatBusinessDate(closing.business_date)}
                 {user?.store_name ? ` · ${user.store_name}` : ""}
                 {user?.full_name ? ` · ${user.full_name}` : ""}
@@ -63,7 +82,7 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
             type="button"
             aria-label="Close summary"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+            className="text-slate-500 hover:text-slate-700 p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
           >
             <X className="h-5 w-5" />
           </button>
@@ -76,7 +95,7 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
           </div>
           <div className="flex items-center justify-between">
             <dt className="text-slate-600">Cash income</dt>
-            <dd className="font-medium text-emerald-600">
+            <dd className="font-medium text-emerald-700">
               + {formatCurrency(closing.cash_income)}
             </dd>
           </div>
@@ -105,7 +124,7 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
                   isShortfall
                     ? "text-red-600"
                     : isOverage
-                      ? "text-emerald-600"
+                      ? "text-emerald-700"
                       : "text-slate-900"
                 }`}
               >
@@ -131,17 +150,18 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
           <button
             type="button"
             onClick={onRequestReopen}
-            className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
           >
             Reopen day
           </button>
           <button
+            ref={backBtnRef}
             type="button"
             onClick={() => {
               onClose();
               navigate("/");
             }}
-            className="rounded-xl bg-brand-blue hover:bg-brand-blueHover px-5 py-2.5 text-sm font-semibold text-white transition-colors"
+            className="rounded-xl bg-brand-blue hover:bg-brand-blueHover px-5 py-2.5 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors"
           >
             Back to dashboard
           </button>

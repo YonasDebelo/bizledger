@@ -8,8 +8,8 @@ export const PAYMENT_METHOD_LABELS = {
 
 const CATEGORY_STYLES = {
   Sales: "bg-emerald-50 text-emerald-700",
-  Supplies: "bg-amber-50 text-amber-700",
-  Expenses: "bg-red-50 text-red-600",
+  Supplies: "bg-amber-50 text-amber-800",
+  Expenses: "bg-red-50 text-red-700",
   Utilities: "bg-sky-50 text-sky-700",
   Transport: "bg-indigo-50 text-indigo-700",
 };
@@ -54,7 +54,7 @@ export function TypeLabel({ type, asBadge = false }) {
     return (
       <span
         className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium ${
-          isIncome ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"
+          isIncome ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"
         }`}
       >
         {isIncome ? "Income" : "Expense"}
@@ -62,7 +62,7 @@ export function TypeLabel({ type, asBadge = false }) {
     );
   }
   return (
-    <span className={`text-sm font-medium ${isIncome ? "text-emerald-600" : "text-red-600"}`}>
+    <span className={`text-sm font-medium ${isIncome ? "text-emerald-700" : "text-red-600"}`}>
       {isIncome ? "Income" : "Expense"}
     </span>
   );
@@ -71,16 +71,16 @@ export function TypeLabel({ type, asBadge = false }) {
 export function StatusBadge({ status }) {
   if (status === "Pending") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700">
-        <Clock className="h-3 w-3" />
+      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+        <Clock className="h-3 w-3" aria-hidden="true" />
         <span>Pending</span>
       </span>
     );
   }
   if (status === "Failed") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-600">
-        <X className="h-3 w-3" />
+      <span className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700">
+        <X className="h-3 w-3" aria-hidden="true" />
         <span>Failed</span>
       </span>
     );

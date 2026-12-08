@@ -27,13 +27,13 @@ export default function TransactionCardList({
               <button
                 type="button"
                 onClick={() => onView(tx)}
-                className="text-left text-sm font-semibold text-slate-900 hover:text-brand-blue"
+                className="text-left text-sm font-semibold text-slate-900 hover:text-brand-blue rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
               >
                 {tx.description}
               </button>
               <span
                 className={`text-sm font-bold whitespace-nowrap ${
-                  isIncome ? "text-emerald-600" : "text-red-600"
+                  isIncome ? "text-emerald-700" : "text-red-600"
                 }`}
               >
                 {signedAmount}
@@ -51,27 +51,27 @@ export default function TransactionCardList({
                   type="button"
                   aria-label={`View ${tx.description}`}
                   onClick={() => onView(tx)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-brand-blue hover:bg-slate-100"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-brand-blue hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                 >
-                  <Eye className="h-4 w-4" />
+                  <Eye className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   disabled={locked}
                   aria-label={`Edit ${tx.description}`}
                   onClick={() => onEdit(tx)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                 >
-                  <Pencil className="h-4 w-4" />
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   disabled={locked}
                   aria-label={`Delete ${tx.description}`}
                   onClick={() => onDelete(tx)}
-                  className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 disabled:opacity-35 disabled:pointer-events-none"
+                  className="p-1.5 rounded-lg text-red-600 hover:text-red-700 hover:bg-red-50 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </div>

@@ -21,14 +21,14 @@ export default function Sidebar({ onLogout }) {
             to={to}
             end={end}
             className={({ isActive }) =>
-              `flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+              `flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white transition-colors ${
                 isActive
                   ? "bg-brand-blue text-white shadow-sm"
-                  : "text-slate-300 hover:bg-white/10 hover:text-white"
+                  : "text-slate-200 hover:bg-white/10 hover:text-white"
               }`
             }
           >
-            <Icon className="h-4 w-4 shrink-0" />
+            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{label}</span>
           </NavLink>
         ))}
@@ -38,9 +38,9 @@ export default function Sidebar({ onLogout }) {
         <button
           type="button"
           onClick={onLogout}
-          className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
+          className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white transition-colors"
         >
-          <LogOut className="h-4 w-4 shrink-0" />
+          <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Log out</span>
         </button>
       </div>

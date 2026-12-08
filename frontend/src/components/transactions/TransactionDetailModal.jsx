@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { Loader2, Pencil, Trash2, X } from "lucide-react";
+import { useModalAccessibility } from "../../hooks/useModalAccessibility";
 import { formatBusinessDate, formatCurrency, formatTime12h } from "../../utils/formatters";
 import { CategoryBadge, PaymentMethodBadge, StatusBadge, TypeLabel } from "../common/Badge";
 
@@ -11,7 +13,18 @@ export default function TransactionDetailModal({
   onEdit,
   onDelete,
 }) {
-  if (!transaction && !loading && !error) return null;
+  const containerRef = useRef(null);
+  const closeBtnRef = useRef(null);
+  const isOpen = Boolean(transaction || loading || error);
+
+  useModalAccessibility({
+    isOpen,
+    onClose,
+    containerRef,
+    initialFocusRef: closeBtnRef,
+  });
+
+  if (!isOpen) return null;
 
   return (
     <div
@@ -19,17 +32,25 @@ export default function TransactionDetailModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="tx-detail-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
     >
-      <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-6">
+      <div
+        ref={containerRef}
+        tabIndex={-1}
+        className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-6 focus:outline-none"
+      >
         <div className="flex items-center justify-between mb-4">
           <h2 id="tx-detail-title" className="text-lg font-bold text-slate-900">
             Transaction details
           </h2>
           <button
+            ref={closeBtnRef}
             type="button"
             aria-label="Close details"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+            className="text-slate-500 hover:text-slate-700 p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
           >
             <X className="h-5 w-5" />
           </button>
@@ -108,18 +129,18 @@ export default function TransactionDetailModal({
                   type="button"
                   disabled={locked}
                   onClick={() => onDelete(transaction)}
-                  className="rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:pointer-events-none px-3.5 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                  className="rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:pointer-events-none px-3.5 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 transition-colors inline-flex items-center gap-1.5"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                   <span>Delete</span>
                 </button>
                 <button
                   type="button"
                   disabled={locked}
                   onClick={() => onEdit(transaction)}
-                  className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-40 disabled:pointer-events-none text-white px-4 py-2 text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                  className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-40 disabled:pointer-events-none text-white px-4 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors inline-flex items-center gap-1.5"
                 >
-                  <Pencil className="h-4 w-4" />
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
                   <span>Edit</span>
                 </button>
               </div>

@@ -97,7 +97,7 @@ export default function DashboardPage() {
                 }
                 icon={Wallet}
                 iconBgClass="bg-blue-50 text-brand-blue"
-                valueClass={hasExpectedCash ? "text-slate-900" : "text-slate-400"}
+                valueClass={hasExpectedCash ? "text-slate-900" : "text-slate-600"}
               />
             </div>
 

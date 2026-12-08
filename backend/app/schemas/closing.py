@@ -76,6 +76,9 @@ class DailyClosingResponse(BaseModel):
     opening_cash_status: Literal["set", "carried_forward", "first_day", "previous_day_open"]
     carried_from_date: date | None = None
     previous_open_date: date | None = None
+    prior_closed_date: date | None = None
+    prior_closed_counted_cash: Decimal | None = None
+    opening_cash_mismatch: bool = False
 
     opening_cash: Decimal | None
     cash_income: Decimal
@@ -95,6 +98,7 @@ class DailyClosingResponse(BaseModel):
 
     @field_serializer(
         "opening_cash",
+        "prior_closed_counted_cash",
         "cash_income",
         "cash_expenses",
         "expected_cash",

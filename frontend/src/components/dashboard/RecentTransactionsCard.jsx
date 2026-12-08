@@ -15,7 +15,7 @@ export default function RecentTransactionsCard({
         <h2 className="text-base font-bold text-slate-900">Recent transactions</h2>
         <Link
           to="/transactions"
-          className="text-sm font-medium text-brand-blue hover:underline"
+          className="text-sm font-medium text-brand-blue hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
         >
           View all transactions
         </Link>

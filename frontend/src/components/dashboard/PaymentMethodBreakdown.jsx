@@ -60,7 +60,7 @@ export default function PaymentMethodBreakdown({ summary }) {
             <div className="space-y-1.5 pt-1 border-t border-slate-200/80 text-sm">
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Income</span>
-                <span className="font-semibold text-emerald-600">
+                <span className="font-semibold text-emerald-700">
                   {formatCurrency(summary[incomeKey])}
                 </span>
               </div>

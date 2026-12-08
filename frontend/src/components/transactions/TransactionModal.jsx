@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
+import { useModalAccessibility } from "../../hooks/useModalAccessibility";
 import { CURRENCY_CODE, getLocalIsoDate } from "../../utils/formatters";
 
 const CATEGORIES = ["Sales", "Supplies", "Expenses", "Utilities", "Transport", "Other"];
@@ -33,6 +34,16 @@ export default function TransactionModal({
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState("");
   const [saving, setSaving] = useState(false);
+  const containerRef = useRef(null);
+  const amountInputRef = useRef(null);
+
+  useModalAccessibility({
+    isOpen: Boolean(open),
+    onClose,
+    disabled: saving,
+    containerRef,
+    initialFocusRef: amountInputRef,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -134,8 +145,15 @@ export default function TransactionModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="tx-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose?.();
+      }}
     >
-      <div className="w-full max-w-[460px] rounded-2xl bg-white border border-slate-200 shadow-xl p-6 my-auto">
+      <div
+        ref={containerRef}
+        tabIndex={-1}
+        className="w-full max-w-[460px] rounded-2xl bg-white border border-slate-200 shadow-xl p-6 my-auto focus:outline-none"
+      >
         <div className="flex items-center justify-between mb-5">
           <h2 id="tx-modal-title" className="text-lg font-bold text-slate-900">
             {isEditing ? "Edit transaction" : "Add transaction"}
@@ -145,7 +163,7 @@ export default function TransactionModal({
             aria-label="Close modal"
             onClick={onClose}
             disabled={saving}
-            className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+            className="text-slate-500 hover:text-slate-700 p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
           >
             <X className="h-5 w-5" />
           </button>
@@ -153,11 +171,12 @@ export default function TransactionModal({
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {/* Segmented Income / Expense Toggle */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Transaction type">
             <button
               type="button"
+              aria-pressed={form.type === "income"}
               onClick={() => handleTypeChange("income")}
-              className={`rounded-xl py-2.5 px-3 text-sm font-semibold border transition-colors ${
+              className={`rounded-xl py-2.5 px-3 text-sm font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue ${
                 form.type === "income"
                   ? "bg-brand-blue border-brand-blue text-white"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -167,8 +186,9 @@ export default function TransactionModal({
             </button>
             <button
               type="button"
+              aria-pressed={form.type === "expense"}
               onClick={() => handleTypeChange("expense")}
-              className={`rounded-xl py-2.5 px-3 text-sm font-semibold border transition-colors ${
+              className={`rounded-xl py-2.5 px-3 text-sm font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue ${
                 form.type === "expense"
                   ? "bg-brand-blue border-brand-blue text-white"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -183,9 +203,12 @@ export default function TransactionModal({
               Amount ({CURRENCY_CODE})
             </label>
             <input
+              ref={amountInputRef}
               id="tx-amount"
               type="text"
               inputMode="decimal"
+              aria-invalid={Boolean(errors.amount)}
+              aria-describedby={errors.amount ? "tx-amount-error" : undefined}
               value={form.amount}
               onChange={(e) => {
                 setForm({ ...form, amount: e.target.value });
@@ -198,7 +221,11 @@ export default function TransactionModal({
                   : "border-slate-300 focus:border-brand-blue"
               }`}
             />
-            {errors.amount && <p className="mt-1 text-xs text-red-600">{errors.amount}</p>}
+            {errors.amount && (
+              <p id="tx-amount-error" role="alert" className="mt-1 text-xs text-red-600">
+                {errors.amount}
+              </p>
+            )}
           </div>
 
           <div>
@@ -209,6 +236,8 @@ export default function TransactionModal({
               id="tx-description"
               type="text"
               maxLength={255}
+              aria-invalid={Boolean(errors.description)}
+              aria-describedby={errors.description ? "tx-description-error" : undefined}
               value={form.description}
               onChange={(e) => {
                 setForm({ ...form, description: e.target.value });
@@ -222,7 +251,9 @@ export default function TransactionModal({
               }`}
             />
             {errors.description && (
-              <p className="mt-1 text-xs text-red-600">{errors.description}</p>
+              <p id="tx-description-error" role="alert" className="mt-1 text-xs text-red-600">
+                {errors.description}
+              </p>
             )}
           </div>
 
@@ -270,6 +301,8 @@ export default function TransactionModal({
               <input
                 id="tx-date"
                 type="date"
+                aria-invalid={Boolean(errors.business_date)}
+                aria-describedby={errors.business_date ? "tx-date-error" : undefined}
                 value={form.business_date}
                 onChange={(e) => {
                   setForm({ ...form, business_date: e.target.value });
@@ -282,7 +315,9 @@ export default function TransactionModal({
                 }`}
               />
               {errors.business_date && (
-                <p className="mt-1 text-xs text-red-600">{errors.business_date}</p>
+                <p id="tx-date-error" role="alert" className="mt-1 text-xs text-red-600">
+                  {errors.business_date}
+                </p>
               )}
             </div>
 
@@ -293,6 +328,8 @@ export default function TransactionModal({
               <input
                 id="tx-time"
                 type="time"
+                aria-invalid={Boolean(errors.transaction_time)}
+                aria-describedby={errors.transaction_time ? "tx-time-error" : undefined}
                 value={form.transaction_time}
                 onChange={(e) => {
                   setForm({ ...form, transaction_time: e.target.value });
@@ -305,7 +342,9 @@ export default function TransactionModal({
                 }`}
               />
               {errors.transaction_time && (
-                <p className="mt-1 text-xs text-red-600">{errors.transaction_time}</p>
+                <p id="tx-time-error" role="alert" className="mt-1 text-xs text-red-600">
+                  {errors.transaction_time}
+                </p>
               )}
             </div>
           </div>
@@ -315,7 +354,10 @@ export default function TransactionModal({
           </div>
 
           {serverError && (
-            <p className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
+            <p
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700"
+            >
               {serverError}
             </p>
           )}
@@ -325,14 +367,14 @@ export default function TransactionModal({
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 px-5 py-2.5 text-sm font-semibold text-white transition-colors inline-flex items-center gap-2"
+              className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 px-5 py-2.5 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors inline-flex items-center gap-2"
             >
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{isEditing ? "Save changes" : "Save transaction"}</span>
