@@ -2,14 +2,14 @@ from datetime import date
 from decimal import Decimal
 import threading
 import time as pytime
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.models.daily_closing import ClosingStatus, DailyClosing
 from app.models.transaction import PaymentMethod, Transaction, TransactionType
@@ -419,18 +419,20 @@ def test_rollback_when_close_commit_fails(client: TestClient, db_session: Sessio
     assert after["closed_at"] is None
 
 
-def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
+def test_concurrent_close_and_transaction_mutation_with_real_pg_locks(
+    test_session_factory: sessionmaker[Session],
+) -> None:
     """
     Exercise real multi-connection PostgreSQL row-level locking:
       1. Two simultaneous first-time row creations on (user_id, business_date) serialize cleanly.
       2. Simultaneous close + transaction creation serializes via User FOR UPDATE so
          transaction mutation sees the committed closed status and rejects with BusinessDayClosedError.
     """
-    setup_db = SessionLocal()
+    setup_db = test_session_factory()
     user = User(
         full_name="Concurrency User",
         store_name="Lock Store",
-        email="concurrency-lock-test@example.com",
+        email=f"concurrency-lock-test-{uuid4().hex}@example.com",
         password_hash=hash_password("password123"),
     )
     setup_db.add(user)
@@ -446,7 +448,7 @@ def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
         results1: list[str] = []
 
         def _worker_set_opening(amount: Decimal):
-            db = SessionLocal()
+            db = test_session_factory()
             try:
                 barrier1.wait(timeout=5)
                 res = update_opening_cash(
@@ -476,7 +478,7 @@ def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
         outcomes: dict[str, str] = {}
 
         def _closer():
-            db = SessionLocal()
+            db = test_session_factory()
             try:
                 # Acquire lock explicitly, pause briefly so creator queues behind lock, then close
                 db.execute(select(User.id).where(User.id == user_id).with_for_update()).one()
@@ -495,7 +497,7 @@ def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
 
         def _creator():
             assert lock_acquired.wait(timeout=5)
-            db = SessionLocal()
+            db = test_session_factory()
             try:
                 create_transaction(
                     db,
@@ -532,7 +534,7 @@ def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
         outcomes2: dict[str, str] = {}
 
         def _creator_first():
-            db = SessionLocal()
+            db = test_session_factory()
             try:
                 db.execute(select(User.id).where(User.id == user_id).with_for_update()).one()
                 tx_lock_acquired.set()
@@ -556,7 +558,7 @@ def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
 
         def _closer_second():
             assert tx_lock_acquired.wait(timeout=5)
-            db = SessionLocal()
+            db = test_session_factory()
             try:
                 res = close_business_day(
                     db,
@@ -583,7 +585,7 @@ def test_concurrent_close_and_transaction_mutation_with_real_pg_locks() -> None:
         assert outcomes2["closer_expected"] == "1250.00"
         assert outcomes2["closer_diff"] == "0.00"
     finally:
-        cleanup_db = SessionLocal()
+        cleanup_db = test_session_factory()
         target = cleanup_db.get(User, user_id)
         if target is not None:
             cleanup_db.delete(target)
