@@ -13,6 +13,7 @@ dependencies = [
     "pydantic[email]>=2.10.0,<3.0.0",
     "pwdlib[argon2]>=0.2.1,<1.0.0",
     "pyjwt>=2.10.0,<3.0.0",
+    "redis>=5.2.0,<9.0.0",
 ]
 
 [dependency-groups]

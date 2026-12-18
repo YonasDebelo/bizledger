@@ -1,9 +1,11 @@
 from functools import lru_cache
 import ipaddress
+import math
 import re
+from typing import Any
 from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -13,6 +15,7 @@ _ALLOWED_ENVS = {"development", "testing", "production"}
 _ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
 _ALLOWED_SAMESITE_VALUES = {"lax", "strict", "none"}
 _SUPPORTED_PG_DRIVERS = {"postgres", "postgresql", "postgresql+psycopg"}
+_SUPPORTED_REDIS_SCHEMES = {"redis", "rediss"}
 _DEV_JWT_SECRET_DEFAULT = "change-me-in-production-use-a-long-random-secret"
 _HOSTNAME_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
@@ -22,6 +25,12 @@ _MIN_TRUSTED_PROXY_IPV6_PREFIX = 32
 # ::ffff:0.0.0.0/96 maps the entire IPv4 space; require at least an IPv4 /8 equivalent (96 + 8).
 _IPV4_MAPPED_V6_NET = ipaddress.IPv6Network("::ffff:0.0.0.0/96")
 _MIN_TRUSTED_PROXY_V4_MAPPED_PREFIX = 104
+
+# Upper bounds prevent accidental misconfiguration from disabling throttling or stalling workers.
+_MAX_REQUEST_LIMIT = 10_000
+_MAX_WINDOW_SECONDS = 86_400  # 24 hours
+_MAX_REDIS_TIMEOUT_SECONDS = 30.0
+_MAX_RESERVATION_LEASE_SECONDS = 600  # 10 minutes
 
 
 def _is_local_or_loopback_host(host: str | None, *, allow_dot_local: bool = True) -> bool:
@@ -65,6 +74,20 @@ class Settings(BaseSettings):
     # Explicit reverse-proxy IPs/CIDRs trusted for X-Forwarded-Proto/For (empty = trust none).
     TRUSTED_PROXIES: list[str] = []
 
+    # Authentication rate-limiting settings (Stage 1 configuration preparation).
+    RATE_LIMIT_ENABLED: bool = False
+    REDIS_URL: SecretStr | None = None
+    RATE_LIMIT_HMAC_SECRET: SecretStr | None = None
+    LOGIN_IP_LIMIT: int = 15
+    LOGIN_IP_WINDOW_SECONDS: int = 60
+    LOGIN_ACCOUNT_IP_FAILURE_LIMIT: int = 5
+    LOGIN_ACCOUNT_IP_WINDOW_SECONDS: int = 900
+    REGISTER_IP_LIMIT: int = 5
+    REGISTER_IP_WINDOW_SECONDS: int = 900
+    REDIS_CONNECT_TIMEOUT_SECONDS: float = 1.0
+    REDIS_SOCKET_TIMEOUT_SECONDS: float = 1.0
+    LOGIN_RESERVATION_LEASE_SECONDS: int = 120
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -88,6 +111,51 @@ class Settings(BaseSettings):
     def effective_cookie_secure(self) -> bool:
         """Always enforce Secure cookies in production."""
         return self.is_production or self.COOKIE_SECURE
+
+    @field_validator(
+        "LOGIN_IP_LIMIT",
+        "LOGIN_IP_WINDOW_SECONDS",
+        "LOGIN_ACCOUNT_IP_FAILURE_LIMIT",
+        "LOGIN_ACCOUNT_IP_WINDOW_SECONDS",
+        "REGISTER_IP_LIMIT",
+        "REGISTER_IP_WINDOW_SECONDS",
+        "LOGIN_RESERVATION_LEASE_SECONDS",
+        mode="before",
+    )
+    @classmethod
+    def parse_strict_integer(cls, value: Any) -> int:
+        """Accept ints and integer env strings, rejecting booleans and floats."""
+        if isinstance(value, bool) or isinstance(value, float):
+            raise ValueError("Setting must be a whole integer, not a boolean or float")
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned or any(ch in cleaned for ch in (".", "e", "E")):
+                raise ValueError("Setting must be a whole integer")
+            try:
+                return int(cleaned)
+            except ValueError:
+                raise ValueError("Setting must be a whole integer") from None
+        raise ValueError("Setting must be a whole integer")
+
+    @field_validator(
+        "REDIS_CONNECT_TIMEOUT_SECONDS",
+        "REDIS_SOCKET_TIMEOUT_SECONDS",
+        mode="before",
+    )
+    @classmethod
+    def parse_finite_timeout(cls, value: Any) -> float:
+        """Accept positive finite numbers for Redis timeouts, rejecting bool/NaN/Inf."""
+        if isinstance(value, bool):
+            raise ValueError("Timeout must be a positive finite number, not a boolean")
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("Timeout must be a positive finite number") from None
+        if not math.isfinite(parsed):
+            raise ValueError("Timeout must be a finite number")
+        return parsed
 
     @model_validator(mode="after")
     def validate_security_settings(self) -> "Settings":
@@ -125,6 +193,7 @@ class Settings(BaseSettings):
         self._validate_and_normalize_cors_origins(provided_fields)
         self._validate_and_normalize_allowed_hosts(provided_fields)
         self._validate_and_normalize_trusted_proxies()
+        self._validate_rate_limit_settings(provided_fields)
         return self
 
     def _validate_and_normalize_database_url(self, provided_fields: set[str]) -> None:
@@ -335,6 +404,130 @@ class Settings(BaseSettings):
                 normalized_proxies.append(canonical)
 
         self.TRUSTED_PROXIES = normalized_proxies
+
+    def _validate_rate_limit_settings(self, provided_fields: set[str]) -> None:
+        self._validate_rate_limit_numeric_bounds()
+        self._validate_rate_limit_hmac_secret(provided_fields)
+        self._validate_redis_url(provided_fields)
+
+        if self.is_production and (
+            "RATE_LIMIT_ENABLED" not in provided_fields or not self.RATE_LIMIT_ENABLED
+        ):
+            raise ValueError(
+                "RATE_LIMIT_ENABLED must be explicitly set to True in production"
+            )
+
+    def _validate_rate_limit_numeric_bounds(self) -> None:
+        for field_name in (
+            "LOGIN_IP_LIMIT",
+            "LOGIN_ACCOUNT_IP_FAILURE_LIMIT",
+            "REGISTER_IP_LIMIT",
+        ):
+            val = getattr(self, field_name)
+            if not (1 <= val <= _MAX_REQUEST_LIMIT):
+                raise ValueError(
+                    f"{field_name} must be between 1 and {_MAX_REQUEST_LIMIT}"
+                )
+
+        for field_name in (
+            "LOGIN_IP_WINDOW_SECONDS",
+            "LOGIN_ACCOUNT_IP_WINDOW_SECONDS",
+            "REGISTER_IP_WINDOW_SECONDS",
+        ):
+            val = getattr(self, field_name)
+            if not (1 <= val <= _MAX_WINDOW_SECONDS):
+                raise ValueError(
+                    f"{field_name} must be between 1 and {_MAX_WINDOW_SECONDS}"
+                )
+
+        if not (1 <= self.LOGIN_RESERVATION_LEASE_SECONDS <= _MAX_RESERVATION_LEASE_SECONDS):
+            raise ValueError(
+                "LOGIN_RESERVATION_LEASE_SECONDS must be between 1 and "
+                f"{_MAX_RESERVATION_LEASE_SECONDS}"
+            )
+
+        for field_name in (
+            "REDIS_CONNECT_TIMEOUT_SECONDS",
+            "REDIS_SOCKET_TIMEOUT_SECONDS",
+        ):
+            val = getattr(self, field_name)
+            if not (0.0 < val <= _MAX_REDIS_TIMEOUT_SECONDS):
+                raise ValueError(
+                    f"{field_name} must be greater than 0 and <= {_MAX_REDIS_TIMEOUT_SECONDS}"
+                )
+
+    def _validate_rate_limit_hmac_secret(self, provided_fields: set[str]) -> None:
+        if self.is_production and (
+            "RATE_LIMIT_HMAC_SECRET" not in provided_fields
+            or self.RATE_LIMIT_HMAC_SECRET is None
+        ):
+            raise ValueError(
+                "RATE_LIMIT_HMAC_SECRET must be explicitly configured in production"
+            )
+
+        if self.RATE_LIMIT_HMAC_SECRET is None:
+            return
+
+        raw_secret = self.RATE_LIMIT_HMAC_SECRET.get_secret_value()
+        if not raw_secret or not raw_secret.strip() or raw_secret != raw_secret.strip():
+            raise ValueError(
+                "RATE_LIMIT_HMAC_SECRET must not be empty, whitespace-only, or whitespace-padded"
+            )
+
+        if self.is_production:
+            if len(raw_secret) < 32 or len(raw_secret.encode("utf-8")) < 32:
+                raise ValueError(
+                    "RATE_LIMIT_HMAC_SECRET must be at least 32 characters in production"
+                )
+            if raw_secret == self.JWT_SECRET_KEY:
+                raise ValueError(
+                    "RATE_LIMIT_HMAC_SECRET must be distinct from JWT_SECRET_KEY in production"
+                )
+
+    def _validate_redis_url(self, provided_fields: set[str]) -> None:
+        if self.is_production and (
+            "REDIS_URL" not in provided_fields or self.REDIS_URL is None
+        ):
+            raise ValueError("REDIS_URL must be explicitly configured in production")
+
+        if self.REDIS_URL is None:
+            return
+
+        raw_url = self.REDIS_URL.get_secret_value().strip()
+        if not raw_url:
+            raise ValueError("REDIS_URL must not be empty when provided")
+
+        parts = urlsplit(raw_url)
+        scheme = parts.scheme.lower()
+        if scheme not in _SUPPORTED_REDIS_SCHEMES:
+            raise ValueError("REDIS_URL must use the 'redis://' or 'rediss://' scheme")
+        if not parts.netloc or not parts.hostname:
+            raise ValueError("REDIS_URL must include a valid hostname")
+        if parts.netloc.endswith(":"):
+            raise ValueError("REDIS_URL must not include an empty port")
+
+        try:
+            port = parts.port
+        except ValueError:
+            raise ValueError("REDIS_URL must use a valid numeric port") from None
+        if port is not None and not (1 <= port <= 65535):
+            raise ValueError("REDIS_URL port must be between 1 and 65535")
+
+        if parts.path not in {"", "/"}:
+            if "/" in parts.path[1:] or not parts.path[1:].isdigit():
+                raise ValueError(
+                    "REDIS_URL database path must be a non-negative integer index"
+                )
+
+        if self.is_production:
+            if scheme != "rediss":
+                raise ValueError("Production REDIS_URL must use TLS ('rediss://')")
+            if _is_local_or_loopback_host(parts.hostname, allow_dot_local=False):
+                raise ValueError(
+                    "Production REDIS_URL cannot use a missing, localhost, or loopback host"
+                )
+
+        self.REDIS_URL = SecretStr(raw_url)
 
 
 @lru_cache

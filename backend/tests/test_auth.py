@@ -119,6 +119,9 @@ def test_production_settings_enforce_secure_cookies(client: TestClient, monkeypa
         CORS_ORIGINS=["https://app.bizledger.example"],
         ALLOWED_HOSTS=["api.bizledger.example"],
         JWT_SECRET_KEY="a-very-strong-production-secret-key-with-more-than-32-chars",
+        RATE_LIMIT_ENABLED=True,
+        REDIS_URL="rediss://redisuser:prod-redis-pass@redis.bizledger.internal:6379/0",
+        RATE_LIMIT_HMAC_SECRET="a-very-strong-production-hmac-secret-with-more-than-32-chars",
     )
     assert prod_settings.effective_cookie_secure is True
     monkeypatch.setattr("app.api.routes.auth.get_settings", lambda: prod_settings)
@@ -499,6 +502,9 @@ def test_security_settings_validation() -> None:
             CORS_ORIGINS=["https://app.bizledger.example"],
             ALLOWED_HOSTS=["api.bizledger.example"],
             JWT_SECRET_KEY="short",
+            RATE_LIMIT_ENABLED=True,
+            REDIS_URL="rediss://redisuser:prod-redis-pass@redis.bizledger.internal:6379/0",
+            RATE_LIMIT_HMAC_SECRET="a-very-strong-production-hmac-secret-with-more-than-32-chars",
         )
 
     with pytest.raises(ValidationError):

@@ -18,6 +18,9 @@ def _make_prod_settings(**overrides) -> Settings:
         "CORS_ORIGINS": ["https://app.bizledger.example"],
         "ALLOWED_HOSTS": ["api.bizledger.example"],
         "TRUSTED_PROXIES": [],
+        "RATE_LIMIT_ENABLED": True,
+        "REDIS_URL": "rediss://redisuser:prod-redis-pass@redis.bizledger.internal:6379/0",
+        "RATE_LIMIT_HMAC_SECRET": "prod-hmac-secret-key-with-at-least-thirty-two-chars",
     }
     params.update(overrides)
     return Settings(**params)
