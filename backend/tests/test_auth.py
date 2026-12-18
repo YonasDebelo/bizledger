@@ -117,6 +117,7 @@ def test_production_settings_enforce_secure_cookies(client: TestClient, monkeypa
         COOKIE_SECURE=False,
         DATABASE_URL="postgresql+psycopg://app:prod-pass@db.bizledger.internal:5432/bizledger",
         CORS_ORIGINS=["https://app.bizledger.example"],
+        ALLOWED_HOSTS=["api.bizledger.example"],
         JWT_SECRET_KEY="a-very-strong-production-secret-key-with-more-than-32-chars",
     )
     assert prod_settings.effective_cookie_secure is True
@@ -449,7 +450,16 @@ def test_origin_null_and_spoofed_host_rejected(client: TestClient) -> None:
             "Origin": "http://evil.example.com",
         },
     )
-    assert spoofed_host.status_code == 403
+    assert spoofed_host.status_code == 400
+
+    bad_origin = client.post(
+        "/api/auth/logout",
+        headers={
+            "X-CSRF-Token": csrf_token,
+            "Origin": "http://evil.example.com",
+        },
+    )
+    assert bad_origin.status_code == 403
 
 
 def test_jwt_rejects_missing_iat_none_alg_and_non_positive_sub(client: TestClient) -> None:
@@ -487,6 +497,7 @@ def test_security_settings_validation() -> None:
             ENV="production",
             DATABASE_URL="postgresql+psycopg://app:prod-pass@db.bizledger.internal:5432/bizledger",
             CORS_ORIGINS=["https://app.bizledger.example"],
+            ALLOWED_HOSTS=["api.bizledger.example"],
             JWT_SECRET_KEY="short",
         )
 

@@ -8,10 +8,11 @@ from app.core.config import Settings
 _STRONG_PROD_SECRET = "prod-secret-key-with-at-least-thirty-two-characters"
 _VALID_PROD_DB = "postgresql+psycopg://bizapp:super-secret-db-pass@db.internal:5432/bizledger"
 _VALID_PROD_CORS = ["https://app.bizledger.example"]
+_VALID_PROD_HOSTS = ["api.bizledger.example"]
 
 
 def test_valid_development_settings(monkeypatch) -> None:
-    for var in ("ENV", "DATABASE_URL", "JWT_SECRET_KEY", "CORS_ORIGINS"):
+    for var in ("ENV", "DATABASE_URL", "JWT_SECRET_KEY", "CORS_ORIGINS", "ALLOWED_HOSTS", "TRUSTED_PROXIES"):
         monkeypatch.delenv(var, raising=False)
 
     settings = Settings(_env_file=None)
@@ -22,10 +23,12 @@ def test_valid_development_settings(monkeypatch) -> None:
     assert settings.effective_cookie_secure is False
     assert settings.DATABASE_URL.startswith("postgresql+psycopg://")
     assert settings.CORS_ORIGINS == ["http://localhost:5173", "http://127.0.0.1:5173"]
+    assert settings.ALLOWED_HOSTS == ["localhost", "127.0.0.1", "[::1]", "testserver"]
+    assert settings.TRUSTED_PROXIES == []
 
 
 def test_valid_testing_settings(monkeypatch) -> None:
-    for var in ("ENV", "DATABASE_URL", "JWT_SECRET_KEY", "CORS_ORIGINS"):
+    for var in ("ENV", "DATABASE_URL", "JWT_SECRET_KEY", "CORS_ORIGINS", "ALLOWED_HOSTS", "TRUSTED_PROXIES"):
         monkeypatch.delenv(var, raising=False)
 
     settings = Settings(_env_file=None, ENV="  Testing ")
@@ -63,6 +66,7 @@ def test_valid_production_settings_and_database_url_normalization(
         JWT_SECRET_KEY=_STRONG_PROD_SECRET,
         COOKIE_SECURE=False,
         CORS_ORIGINS=["https://APP.BizLedger.Example/", "https://www.bizledger.example"],
+        ALLOWED_HOSTS=_VALID_PROD_HOSTS,
     )
     assert settings.ENV == "production"
     assert settings.is_production is True
@@ -88,6 +92,7 @@ def test_missing_production_database_configuration_rejected(monkeypatch) -> None
             ENV="production",
             JWT_SECRET_KEY=_STRONG_PROD_SECRET,
             CORS_ORIGINS=_VALID_PROD_CORS,
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
 
 
@@ -99,6 +104,7 @@ def test_missing_production_jwt_secret_rejected(monkeypatch) -> None:
             ENV="production",
             DATABASE_URL=_VALID_PROD_DB,
             CORS_ORIGINS=_VALID_PROD_CORS,
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
 
 
@@ -165,6 +171,7 @@ def test_localhost_and_loopback_production_database_urls_rejected(local_prod_db_
             DATABASE_URL=local_prod_db_url,
             JWT_SECRET_KEY=_STRONG_PROD_SECRET,
             CORS_ORIGINS=_VALID_PROD_CORS,
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
     assert "secret-db-pass" not in str(exc_info.value)
 
@@ -177,6 +184,7 @@ def test_missing_or_empty_production_cors_origins_rejected(monkeypatch) -> None:
             ENV="production",
             DATABASE_URL=_VALID_PROD_DB,
             JWT_SECRET_KEY=_STRONG_PROD_SECRET,
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
 
     with pytest.raises(ValidationError, match="at least one explicit origin"):
@@ -186,6 +194,7 @@ def test_missing_or_empty_production_cors_origins_rejected(monkeypatch) -> None:
             DATABASE_URL=_VALID_PROD_DB,
             JWT_SECRET_KEY=_STRONG_PROD_SECRET,
             CORS_ORIGINS=[],
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
 
 
@@ -220,6 +229,7 @@ def test_unsafe_production_cors_origins_rejected(unsafe_origins: list[str]) -> N
             DATABASE_URL=_VALID_PROD_DB,
             JWT_SECRET_KEY=_STRONG_PROD_SECRET,
             CORS_ORIGINS=unsafe_origins,
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
     assert "secret-cors-pass" not in str(exc_info.value)
 
@@ -235,6 +245,7 @@ def test_credential_secrecy_across_validation_errors() -> None:
             DATABASE_URL=f"postgresql+psycopg://admin:{secret_pw}@localhost:5432/bizledger",
             JWT_SECRET_KEY=secret_jwt,
             CORS_ORIGINS=_VALID_PROD_CORS,
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
 
     rendered = str(exc_info.value)
@@ -255,6 +266,7 @@ def test_production_cors_ipv6_default_port_and_deduplication() -> None:
             "https://[2001:db8::1]:8443",
             "https://[2001:DB8::2]:443",
         ],
+        ALLOWED_HOSTS=_VALID_PROD_HOSTS,
     )
     assert settings.CORS_ORIGINS == [
         "https://app.bizledger.example",
@@ -298,6 +310,7 @@ def test_whitespace_production_jwt_secrets_rejected(bad_secret: str) -> None:
             DATABASE_URL=_VALID_PROD_DB,
             JWT_SECRET_KEY=bad_secret,
             CORS_ORIGINS=_VALID_PROD_CORS,
+            ALLOWED_HOSTS=_VALID_PROD_HOSTS,
         )
 
 
@@ -312,6 +325,7 @@ def test_production_settings_loaded_from_os_environment(monkeypatch) -> None:
         "CORS_ORIGINS",
         json.dumps(["https://App.Example.com:443/", "https://[2001:db8::10]:8443"]),
     )
+    monkeypatch.setenv("ALLOWED_HOSTS", json.dumps(["API.Example.com", "api.example.com"]))
 
     settings = Settings(_env_file=None)
     assert settings.ENV == "production"
@@ -325,10 +339,18 @@ def test_production_settings_loaded_from_os_environment(monkeypatch) -> None:
         "https://app.example.com",
         "https://[2001:db8::10]:8443",
     ]
+    assert settings.ALLOWED_HOSTS == ["api.example.com"]
 
 
 def test_production_settings_loaded_from_dotenv_file(monkeypatch, tmp_path) -> None:
-    for var in ("ENV", "DATABASE_URL", "JWT_SECRET_KEY", "CORS_ORIGINS", "COOKIE_SECURE"):
+    for var in (
+        "ENV",
+        "DATABASE_URL",
+        "JWT_SECRET_KEY",
+        "CORS_ORIGINS",
+        "ALLOWED_HOSTS",
+        "COOKIE_SECURE",
+    ):
         monkeypatch.delenv(var, raising=False)
 
     env_file = tmp_path / ".env"
@@ -339,6 +361,7 @@ def test_production_settings_loaded_from_dotenv_file(monkeypatch, tmp_path) -> N
                 "DATABASE_URL=postgresql://bizapp:p%40ss@db.dotenv.internal:5432/bizledger",
                 f"JWT_SECRET_KEY={_STRONG_PROD_SECRET}",
                 'CORS_ORIGINS=["https://env.bizledger.example:443","https://env.bizledger.example"]',
+                'ALLOWED_HOSTS=["api.bizledger.example"]',
                 "COOKIE_SECURE=false",
             ]
         ),
@@ -353,3 +376,113 @@ def test_production_settings_loaded_from_dotenv_file(monkeypatch, tmp_path) -> N
         == "postgresql+psycopg://bizapp:p%40ss@db.dotenv.internal:5432/bizledger"
     )
     assert settings.CORS_ORIGINS == ["https://env.bizledger.example"]
+    assert settings.ALLOWED_HOSTS == ["api.bizledger.example"]
+
+
+def test_missing_or_unsafe_production_allowed_hosts_rejected(monkeypatch) -> None:
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    with pytest.raises(ValidationError, match="ALLOWED_HOSTS must be explicitly configured"):
+        Settings(
+            _env_file=None,
+            ENV="production",
+            DATABASE_URL=_VALID_PROD_DB,
+            JWT_SECRET_KEY=_STRONG_PROD_SECRET,
+            CORS_ORIGINS=_VALID_PROD_CORS,
+        )
+
+    for bad_hosts in (
+        [],
+        [""],
+        ["*"],
+        ["*.bizledger.example"],
+        ["https://api.bizledger.example"],
+        ["api.bizledger.example/path"],
+        ["api.bizledger.example:8000"],
+        ["localhost"],
+        ["127.0.0.1"],
+        ["[::1]"],
+        ["[0:0:0:0:0:0:0:1]"],
+        ["testserver"],
+        ["api.local"],
+    ):
+        with pytest.raises(ValidationError):
+            Settings(
+                _env_file=None,
+                ENV="production",
+                DATABASE_URL=_VALID_PROD_DB,
+                JWT_SECRET_KEY=_STRONG_PROD_SECRET,
+                CORS_ORIGINS=_VALID_PROD_CORS,
+                ALLOWED_HOSTS=bad_hosts,
+            )
+
+
+def test_allowed_hosts_ipv6_canonicalization_and_deduplication() -> None:
+    settings = Settings(
+        _env_file=None,
+        ENV="production",
+        DATABASE_URL=_VALID_PROD_DB,
+        JWT_SECRET_KEY=_STRONG_PROD_SECRET,
+        CORS_ORIGINS=_VALID_PROD_CORS,
+        ALLOWED_HOSTS=[
+            "[2001:0DB8:0000:0000:0000:0000:0000:0001]",
+            "[2001:db8::1]",
+            "API.BizLedger.Example",
+        ],
+    )
+    assert settings.ALLOWED_HOSTS == ["[2001:db8::1]", "api.bizledger.example"]
+
+
+def test_trusted_proxies_validation() -> None:
+    settings = Settings(
+        _env_file=None,
+        ENV="production",
+        DATABASE_URL=_VALID_PROD_DB,
+        JWT_SECRET_KEY=_STRONG_PROD_SECRET,
+        CORS_ORIGINS=_VALID_PROD_CORS,
+        ALLOWED_HOSTS=_VALID_PROD_HOSTS,
+        TRUSTED_PROXIES=[
+            "127.0.0.1",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.1.0/24",
+            "172.18.0.0/16",
+            "127.0.0.1",
+            "::1",
+            "2001:db8::/32",
+            "fd00:1234::/48",
+            "::ffff:10.0.0.0/104",
+        ],
+    )
+    assert settings.TRUSTED_PROXIES == [
+        "127.0.0.1",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.1.0/24",
+        "172.18.0.0/16",
+        "::1",
+        "2001:db8::/32",
+        "fd00:1234::/48",
+        "::ffff:10.0.0.0/104",
+    ]
+
+    for bad_proxies in (
+        ["*"],
+        ["0.0.0.0/0"],
+        ["0.0.0.0/1"],
+        ["0.0.0.0/7"],
+        ["::/0"],
+        ["::/16"],
+        ["::/31"],
+        ["::ffff:0.0.0.0/96"],
+        ["::ffff:0.0.0.0/97"],
+        ["::ffff:0.0.0.0/103"],
+        [""],
+        ["not-an-ip"],
+        ["proxy.internal"],
+    ):
+        with pytest.raises(ValidationError):
+            Settings(
+                _env_file=None,
+                ENV="development",
+                TRUSTED_PROXIES=bad_proxies,
+            )

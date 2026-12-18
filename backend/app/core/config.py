@@ -1,17 +1,27 @@
 from functools import lru_cache
 import ipaddress
+import re
 from urllib.parse import urlsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
+from starlette._utils import parse_host_header
 
 _ALLOWED_ENVS = {"development", "testing", "production"}
 _ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
 _ALLOWED_SAMESITE_VALUES = {"lax", "strict", "none"}
 _SUPPORTED_PG_DRIVERS = {"postgres", "postgresql", "postgresql+psycopg"}
 _DEV_JWT_SECRET_DEFAULT = "change-me-in-production-use-a-long-random-secret"
+_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+_MIN_TRUSTED_PROXY_IPV4_PREFIX = 8
+_MIN_TRUSTED_PROXY_IPV6_PREFIX = 32
+# ::ffff:0.0.0.0/96 maps the entire IPv4 space; require at least an IPv4 /8 equivalent (96 + 8).
+_IPV4_MAPPED_V6_NET = ipaddress.IPv6Network("::ffff:0.0.0.0/96")
+_MIN_TRUSTED_PROXY_V4_MAPPED_PREFIX = 104
 
 
 def _is_local_or_loopback_host(host: str | None, *, allow_dot_local: bool = True) -> bool:
@@ -51,6 +61,9 @@ class Settings(BaseSettings):
     CSRF_HEADER_NAME: str = "X-CSRF-Token"
 
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    ALLOWED_HOSTS: list[str] = ["localhost", "127.0.0.1", "[::1]", "testserver"]
+    # Explicit reverse-proxy IPs/CIDRs trusted for X-Forwarded-Proto/For (empty = trust none).
+    TRUSTED_PROXIES: list[str] = []
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -110,6 +123,8 @@ class Settings(BaseSettings):
 
         self._validate_and_normalize_database_url(provided_fields)
         self._validate_and_normalize_cors_origins(provided_fields)
+        self._validate_and_normalize_allowed_hosts(provided_fields)
+        self._validate_and_normalize_trusted_proxies()
         return self
 
     def _validate_and_normalize_database_url(self, provided_fields: set[str]) -> None:
@@ -220,6 +235,106 @@ class Settings(BaseSettings):
                 normalized_origins.append(normalized)
 
         self.CORS_ORIGINS = normalized_origins
+
+    def _validate_and_normalize_allowed_hosts(self, provided_fields: set[str]) -> None:
+        if self.is_production and "ALLOWED_HOSTS" not in provided_fields:
+            raise ValueError("ALLOWED_HOSTS must be explicitly configured in production")
+
+        if not self.ALLOWED_HOSTS:
+            raise ValueError("ALLOWED_HOSTS must contain at least one valid host")
+
+        normalized_hosts: list[str] = []
+        for raw_host in self.ALLOWED_HOSTS:
+            cleaned = raw_host.strip().lower()
+            if not cleaned:
+                raise ValueError("ALLOWED_HOSTS must not contain empty entries")
+            if "*" in cleaned:
+                raise ValueError("ALLOWED_HOSTS must not contain wildcard patterns")
+            if any(token in cleaned for token in ("://", "/", "?", "#", "@")):
+                raise ValueError(
+                    "ALLOWED_HOSTS entries must be hostnames or IP literals without schemes, paths, or credentials"
+                )
+
+            parsed = parse_host_header(cleaned)
+            if parsed is None or parsed.port is not None or parsed.host.lower() != cleaned:
+                raise ValueError(
+                    "ALLOWED_HOSTS entries must be valid hostnames or bracketed IPv6 literals without ports"
+                )
+
+            if cleaned.startswith("[") and cleaned.endswith("]"):
+                try:
+                    ipv6_addr = ipaddress.IPv6Address(cleaned[1:-1])
+                except ValueError:
+                    raise ValueError("ALLOWED_HOSTS contains an invalid IPv6 literal") from None
+                cleaned = f"[{ipv6_addr.compressed}]"
+            else:
+                try:
+                    ipaddress.IPv4Address(cleaned)
+                except ValueError:
+                    if len(cleaned) > 253 or not _HOSTNAME_RE.match(cleaned):
+                        raise ValueError("ALLOWED_HOSTS contains an invalid hostname") from None
+
+            if self.is_production and (
+                cleaned == "testserver"
+                or _is_local_or_loopback_host(cleaned, allow_dot_local=False)
+            ):
+                raise ValueError(
+                    "Production ALLOWED_HOSTS cannot include localhost, loopback, or testserver hosts"
+                )
+
+            if cleaned not in normalized_hosts:
+                normalized_hosts.append(cleaned)
+
+        self.ALLOWED_HOSTS = normalized_hosts
+
+    def _validate_and_normalize_trusted_proxies(self) -> None:
+        normalized_proxies: list[str] = []
+        for raw_proxy in self.TRUSTED_PROXIES:
+            cleaned = raw_proxy.strip()
+            if not cleaned or cleaned == "*":
+                raise ValueError(
+                    "TRUSTED_PROXIES must contain explicit IP addresses or CIDR ranges and must not include '*'"
+                )
+            if "/" in cleaned:
+                try:
+                    net = ipaddress.ip_network(cleaned, strict=False)
+                except ValueError:
+                    raise ValueError(
+                        "TRUSTED_PROXIES entries must be valid IP addresses or CIDR ranges"
+                    ) from None
+
+                if isinstance(net, ipaddress.IPv4Network):
+                    if net.prefixlen < _MIN_TRUSTED_PROXY_IPV4_PREFIX:
+                        raise ValueError(
+                            f"TRUSTED_PROXIES IPv4 networks must use prefix length >= /{_MIN_TRUSTED_PROXY_IPV4_PREFIX}"
+                        )
+                else:
+                    if net.prefixlen < _MIN_TRUSTED_PROXY_IPV6_PREFIX:
+                        raise ValueError(
+                            f"TRUSTED_PROXIES IPv6 networks must use prefix length >= /{_MIN_TRUSTED_PROXY_IPV6_PREFIX}"
+                        )
+                    if (
+                        net.overlaps(_IPV4_MAPPED_V6_NET)
+                        and net.prefixlen < _MIN_TRUSTED_PROXY_V4_MAPPED_PREFIX
+                    ):
+                        raise ValueError(
+                            "TRUSTED_PROXIES IPv4-mapped IPv6 networks must use prefix length >= "
+                            f"/{_MIN_TRUSTED_PROXY_V4_MAPPED_PREFIX}"
+                        )
+                canonical = str(net)
+            else:
+                try:
+                    addr = ipaddress.ip_address(cleaned)
+                except ValueError:
+                    raise ValueError(
+                        "TRUSTED_PROXIES entries must be valid IP addresses or CIDR ranges"
+                    ) from None
+                canonical = str(addr)
+
+            if canonical not in normalized_proxies:
+                normalized_proxies.append(canonical)
+
+        self.TRUSTED_PROXIES = normalized_proxies
 
 
 @lru_cache
