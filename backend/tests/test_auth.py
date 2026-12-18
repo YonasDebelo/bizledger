@@ -112,8 +112,11 @@ def test_login_success_and_remember_me_cookie_attributes(client: TestClient) -> 
 
 def test_production_settings_enforce_secure_cookies(client: TestClient, monkeypatch) -> None:
     prod_settings = Settings(
+        _env_file=None,
         ENV="production",
         COOKIE_SECURE=False,
+        DATABASE_URL="postgresql+psycopg://app:prod-pass@db.bizledger.internal:5432/bizledger",
+        CORS_ORIGINS=["https://app.bizledger.example"],
         JWT_SECRET_KEY="a-very-strong-production-secret-key-with-more-than-32-chars",
     )
     assert prod_settings.effective_cookie_secure is True
@@ -479,10 +482,16 @@ def test_jwt_rejects_missing_iat_none_alg_and_non_positive_sub(client: TestClien
 
 def test_security_settings_validation() -> None:
     with pytest.raises(ValidationError):
-        Settings(ENV="production", JWT_SECRET_KEY="short")
+        Settings(
+            _env_file=None,
+            ENV="production",
+            DATABASE_URL="postgresql+psycopg://app:prod-pass@db.bizledger.internal:5432/bizledger",
+            CORS_ORIGINS=["https://app.bizledger.example"],
+            JWT_SECRET_KEY="short",
+        )
 
     with pytest.raises(ValidationError):
-        Settings(JWT_ALGORITHM="none")
+        Settings(_env_file=None, JWT_ALGORITHM="none")
 
     with pytest.raises(ValidationError):
-        Settings(COOKIE_SAMESITE="none", COOKIE_SECURE=False, ENV="development")
+        Settings(_env_file=None, COOKIE_SAMESITE="none", COOKIE_SECURE=False, ENV="development")
