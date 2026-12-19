@@ -1,5 +1,9 @@
+from contextlib import asynccontextmanager
+import logging
+
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -14,10 +18,12 @@ from app.api.routes.dashboard import router as dashboard_router
 from app.api.routes.transactions import router as transactions_router
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
+from app.core.rate_limiter import RedisRateLimiter, create_redis_client
 
 _DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc"}
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 _HSTS_VALUE = "max-age=31536000"
+_logger = logging.getLogger(__name__)
 
 
 class SecurityHeadersMiddleware:
@@ -102,6 +108,41 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     """
     resolved_settings = app_settings or get_settings()
 
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        redis_client: Redis | None = None
+        application.state.redis_client = None
+        application.state.rate_limiter = None
+        active_exception = False
+        try:
+            if resolved_settings.RATE_LIMIT_ENABLED:
+                redis_client = create_redis_client(resolved_settings)
+                limiter = RedisRateLimiter.from_settings(
+                    resolved_settings,
+                    redis_client=redis_client,
+                )
+                application.state.redis_client = redis_client
+                application.state.rate_limiter = limiter
+            yield
+        except BaseException:
+            active_exception = True
+            raise
+        finally:
+            application.state.rate_limiter = None
+            application.state.redis_client = None
+            if redis_client is not None:
+                client_to_close = redis_client
+                redis_client = None
+                try:
+                    await client_to_close.aclose()
+                except Exception as close_exc:
+                    if not active_exception:
+                        raise
+                    _logger.warning(
+                        "Failed to close Redis client during error cleanup (%s).",
+                        type(close_exc).__name__,
+                    )
+
     application = _BoundaryProtectedFastAPI(
         title=resolved_settings.APP_NAME,
         version="0.1.0",
@@ -109,7 +150,10 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         redoc_url=None if resolved_settings.is_production else "/redoc",
         openapi_url=None if resolved_settings.is_production else "/openapi.json",
         boundary_settings=resolved_settings,
+        lifespan=lifespan,
     )
+    application.state.redis_client = None
+    application.state.rate_limiter = None
 
     # User middleware registration order is inner -> outer inside ServerErrorMiddleware.
     application.add_middleware(
