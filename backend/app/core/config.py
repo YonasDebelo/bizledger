@@ -3,7 +3,7 @@ import ipaddress
 import math
 import re
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -525,6 +525,23 @@ class Settings(BaseSettings):
             if _is_local_or_loopback_host(parts.hostname, allow_dot_local=False):
                 raise ValueError(
                     "Production REDIS_URL cannot use a missing, localhost, or loopback host"
+                )
+            query_params = {
+                key.lower(): [val.strip().lower() for val in values]
+                for key, values in parse_qs(parts.query, keep_blank_values=True).items()
+            }
+            if "ssl_cert_reqs" in query_params and any(
+                val != "required" for val in query_params["ssl_cert_reqs"]
+            ):
+                raise ValueError(
+                    "Production REDIS_URL cannot weaken TLS certificate verification"
+                )
+            if "ssl_check_hostname" in query_params and any(
+                val not in {"true", "1", "yes", "on"}
+                for val in query_params["ssl_check_hostname"]
+            ):
+                raise ValueError(
+                    "Production REDIS_URL cannot disable TLS hostname verification"
                 )
 
         self.REDIS_URL = SecretStr(raw_url)

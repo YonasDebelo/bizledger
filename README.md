@@ -67,7 +67,7 @@ Browser captures were taken at 1440 × 900 desktop and 390 × 844 mobile viewpor
 | **Frontend** | React 19 (`^19.0.0`), React Router 7 (`^7.1.0`), Vite 6 (`^6.0.7`), Tailwind CSS 3 (`^3.4.17`), `lucide-react` |
 | **Backend** | Python `>=3.11`, FastAPI (`>=0.115.0,<1.0.0`), Uvicorn (`>=0.32.0,<1.0.0`), Pydantic Settings (`>=2.6.0,<3.0.0`), `uv` |
 | **Database & ORM** | PostgreSQL 16 (`postgres:16-alpine`), SQLAlchemy 2.0 (`>=2.0.36,<3.0.0`), Alembic (`>=1.14.0,<2.0.0`), `psycopg[binary]` |
-| **Auth & Security** | `pwdlib[argon2]`, `PyJWT` (`>=2.10.0,<3.0.0`), `HttpOnly` JWT cookies, HMAC-SHA256 double-submit CSRF |
+| **Auth & Security** | `pwdlib[argon2]`, `PyJWT` (`>=2.10.0,<3.0.0`), `HttpOnly` JWT cookies, HMAC-SHA256 double-submit CSRF, `redis` (`redis.asyncio`) rate limiting, `ProxyHeadersMiddleware` / `TrustedHostMiddleware` / security headers |
 | **Testing** | `pytest` + `httpx` (backend against PostgreSQL), Node.js built-in test runner `node --test` (frontend helpers/clients) |
 
 ---
@@ -155,8 +155,8 @@ Interactive Swagger / OpenAPI docs are served by FastAPI at `/docs` when the bac
 | Group | Method & Path | Purpose | Auth / Protections |
 | :--- | :--- | :--- | :--- |
 | **Health** | `GET /api/health` | Check API & PostgreSQL connectivity (`503` on failure) | Public |
-| **Auth** | `POST /api/auth/register` | Create store owner account & set session/CSRF cookies (`201`) | Origin/Referer check |
-| **Auth** | `POST /api/auth/login` | Verify password (`Argon2`) & issue cookies (`remember_me` TTL) | Origin/Referer check |
+| **Auth** | `POST /api/auth/register` | Create store owner account & set session/CSRF cookies (`201`) | Origin/Referer check, Redis IP rate limit (`429` / fail-closed `503`) |
+| **Auth** | `POST /api/auth/login` | Verify password (`Argon2`) & issue cookies (`remember_me` TTL) | Origin/Referer check, Redis IP & leased account+IP failure limit (`429` / fail-closed `503`) |
 | **Auth** | `POST /api/auth/logout` | Clear `access_token` and `csrf_token` cookies | Cookie JWT + Origin + CSRF |
 | **Auth** | `GET /api/auth/me` | Return authenticated user profile (`UserPublic`) | Cookie JWT |
 | **Transactions** | `GET /api/transactions` | Paginated list with `business_date`, `search`, `type`, `payment_method`, `digital_only` | Cookie JWT (user-scoped) |
@@ -181,13 +181,14 @@ Interactive Swagger / OpenAPI docs are served by FastAPI at `/docs` when the bac
 - **Signed double-submit CSRF**: Login/registration also sets a JS-readable `csrf_token` cookie formatted as `<nonce>.<hmac_sha256(user_id:nonce)>`. All mutating authenticated requests must echo the token in `X-CSRF-Token`, verified server-side with `hmac.compare_digest` and bound to the authenticated `user_id` ([deps.py](backend/app/api/deps.py), [client.js](frontend/src/api/client.js)).
 - **Origin / Referer verification**: Mutating endpoints validate `Origin` or `Referer` headers (when present) against configured `CORS_ORIGINS`.
 - **Server-enforced tenancy**: `user_id` is never accepted from request bodies or query strings; every query filters by `current_user.id`.
-- **Production config guardrails**: `Settings.validate_security_settings` ([config.py](backend/app/core/config.py)) prevents startup with `ENV=production` unless `JWT_SECRET_KEY` is changed from the development default and is at least 32 characters, forces `Secure` cookies in production, and disallows `JWT_ALGORITHM="none"` or `SameSite=none` without `Secure`.
+- **HTTP boundary hardening**: `ProxyHeadersMiddleware` only trusts explicit `TRUSTED_PROXIES` IP/CIDR entries (empty by default, never `*`), `TrustedHostMiddleware` enforces explicit `ALLOWED_HOSTS`, `SecurityHeadersMiddleware` applies `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, API `Content-Security-Policy`, and production HTTPS `Strict-Transport-Security`, and Swagger/ReDoc/OpenAPI schema endpoints are disabled in `production` (`ENV=production`).
+- **Redis-backed authentication rate limiting**: When `RATE_LIMIT_ENABLED=True` (mandatory in `production` alongside `rediss://` strict-TLS `REDIS_URL` and a distinct >=32-character `RATE_LIMIT_HMAC_SECRET`), atomic Lua scripts enforce sliding-window IP limits on `/api/auth/register` (`5/900s`) and `/api/auth/login` (`15/60s`) plus leased `(email, ip)` failure reservations (`5/900s`, `120s` lease) before database lookups and Argon2 work, storing only domain-separated HMAC-SHA256 digests in Redis and failing closed (`503`) on Redis unavailability.
+- **Production config guardrails**: `Settings.validate_security_settings` ([config.py](backend/app/core/config.py)) rejects default/short secrets, localhost database/CORS/Redis/host targets, `JWT_ALGORITHM="none"`, `SameSite=none` without `Secure`, disabled rate limiting, and weakened Redis TLS verification parameters (`ssl_cert_reqs!=required` or `ssl_check_hostname` disabled) in `ENV=production`.
 
 ### Security Limitations
-- No rate limiting / account lockout on `/api/auth/login` or `/api/auth/register`.
 - Stateless JWTs are not server-side blocklisted/revoked upon logout (cookies are deleted client-side, so a previously extracted token remains valid until `exp`).
-- Requests omitting both `Origin` and `Referer` bypass `validate_request_origin` (non-browser clients), though authenticated mutations still require valid session + CSRF cookies.
-- No password reset, email verification, MFA, or dedicated HTTP security headers middleware (`CSP`, `HSTS`, `X-Frame-Options`).
+- Requests omitting both `Origin` and `Referer` bypass `validate_request_origin` (non-browser clients), though authenticated mutations still require valid session + CSRF cookies and auth endpoints enforce Redis rate limiting.
+- No password reset, email verification, or MFA workflows yet.
 
 ---
 
@@ -226,7 +227,7 @@ Copy-Item .env.example .env
 
 *(On macOS/Linux: `cp .env.example .env`)*
 
-Default development keys in [backend/.env.example](backend/.env.example): `APP_NAME`, `ENV`, `DATABASE_URL`, `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES`, `COOKIE_SECURE`, `COOKIE_SAMESITE`, and `CORS_ORIGINS`. Optional auth/cookie defaults defined in [config.py](backend/app/core/config.py): `JWT_SESSION_EXPIRE_MINUTES`, `ACCESS_COOKIE_NAME`, `CSRF_COOKIE_NAME`, and `CSRF_HEADER_NAME`. Change `JWT_SECRET_KEY` before ever setting `ENV=production`.
+Default development keys in [backend/.env.example](backend/.env.example) cover app metadata, database URL, JWT/cookie defaults, CORS/host allowlists, `TRUSTED_PROXIES`, and `RATE_LIMIT_ENABLED=false` (with commented Redis rate-limiting settings). In `ENV=production`, you must explicitly set non-local PostgreSQL `DATABASE_URL`, a distinct >=32-character `JWT_SECRET_KEY`, HTTPS `CORS_ORIGINS`, explicit `ALLOWED_HOSTS`, `RATE_LIMIT_ENABLED=true`, strict-TLS `rediss://` `REDIS_URL`, and a distinct >=32-character `RATE_LIMIT_HMAC_SECRET`.
 
 ### 4. Install backend dependencies & run migrations
 
@@ -261,13 +262,14 @@ Vite runs on port `5173` and forwards `/api` requests to `http://127.0.0.1:8000`
 
 ## Running Tests & Production Build
 
-- **Backend tests** (requires the PostgreSQL container to be running, as [conftest.py](backend/tests/conftest.py) uses PostgreSQL savepoints and concurrency lock tests):
+- **Backend tests** (requires an **isolated** PostgreSQL test database via explicit `TEST_DATABASE_URL` — never the development database — and optional isolated `TEST_REDIS_URL` for live Redis rate-limiter/concurrency integration tests, as enforced by [conftest.py](backend/tests/conftest.py) and [db_config.py](backend/tests/db_config.py)):
   Run from `backend/`:
   ```powershell
   uv run pytest -v
   ```
-  Verify schema parity with Alembic models:
+  Verify schema parity with Alembic models (pointing `DATABASE_URL` to the target database):
   ```powershell
+  uv run alembic current
   uv run alembic check
   ```
 - **Frontend unit tests** (note: `frontend/package.json` does **not** define an `npm test` script; run Node's built-in test runner directly):
@@ -281,7 +283,9 @@ Vite runs on port `5173` and forwards `/api` requests to `http://127.0.0.1:8000`
   npm run build
   ```
 
-*(Latest phase verification prior to adding documentation reported 46 passing backend tests and 19 passing frontend tests; tests were not re-executed while drafting this README.)*
+### Database Backup, Migration & Rollback Notes
+- **Before deploying migrations**: Take a logical backup (`pg_dump --format=custom --no-owner --file=bizledger-backup.dump "$DATABASE_URL"`), then apply migrations with `uv run alembic upgrade head` and verify `uv run alembic check`.
+- **Rollback**: Restore the pre-migration `pg_dump` backup (`pg_restore --clean --if-exists --dbname="$DATABASE_URL" bizledger-backup.dump`) or downgrade revision carefully (`uv run alembic downgrade -1`) before rolling back application containers.
 
 ---
 
@@ -331,13 +335,13 @@ bizledger/
 ## Known Limitations & Future Improvements
 
 ### Current Limitations
-- **Not production-deployment configured**: No production app Dockerfiles, TLS reverse proxy, or deployment manifests are included yet.
-- **Auth gaps**: No login/registration rate limiting, no server-side JWT revocation list, no password reset or email verification, and no MFA.
+- **Deployment infrastructure pending (Phase 3)**: No production Dockerfiles, TLS reverse-proxy config (SPA history fallback + `/api` proxy + trusted `X-Forwarded-*` headers), or GitHub Actions CI workflows are included yet.
+- **Auth workflow gaps**: No server-side JWT revocation list, password reset, email verification, or MFA.
 - **Single-snapshot closing model**: Reopening and re-closing replaces the active `DailyClosing` snapshot rather than maintaining an immutable multi-version audit trail.
 - **Single store & single currency**: Fixed to one store per user account and formatted in `ETB` (`CURRENCY_CODE = "ETB"`).
 - **Transaction status UI**: `Pending` and `Failed` transaction statuses exist in backend constraints and are excluded from completed totals, but UI creation/editing defaults all entries to `Completed`.
 
 ### Planned / Potential Improvements
-- Add auth endpoint rate limiting, token revocation support, password recovery, and security response headers.
+- Add production container/reverse-proxy deployment configs (`Phase 3`), CI/CD workflows (GitHub Actions running `pytest`, `alembic check`, `node --test`, and `npm run build`), token revocation support, and password recovery.
 - Add an immutable closing-audit history table and CSV/PDF daily report exports.
-- Add multi-currency / multi-store support and CI/CD workflows (GitHub Actions running `pytest`, `alembic check`, `node --test`, and `npm run build`).
+- Add multi-currency / multi-store support.

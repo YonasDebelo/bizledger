@@ -703,6 +703,10 @@ def test_invalid_redis_urls_rejected_without_leaking_credentials(bad_redis_url: 
         "rediss://user:secret-redis-pw@[::1]:6379/0",
         "rediss://user:secret-redis-pw@0.0.0.0:6379/0",
         "rediss://user:secret-redis-pw@redis.local:6379/0",
+        "rediss://user:secret-redis-pw@redis.internal:6379/0?ssl_cert_reqs=none",
+        "rediss://user:secret-redis-pw@redis.internal:6379/0?ssl_cert_reqs=optional",
+        "rediss://user:secret-redis-pw@redis.internal:6379/0?ssl_check_hostname=false",
+        "rediss://user:secret-redis-pw@redis.internal:6379/0?ssl_check_hostname=0",
     ],
 )
 def test_unsafe_production_redis_urls_rejected_without_leaking_credentials(
@@ -721,6 +725,26 @@ def test_unsafe_production_redis_urls_rejected_without_leaking_credentials(
             RATE_LIMIT_HMAC_SECRET=_STRONG_PROD_HMAC_SECRET,
         )
     assert "secret-redis-pw" not in str(exc_info.value)
+
+
+def test_production_redis_url_allows_strict_tls_query_params() -> None:
+    strict_url = (
+        "rediss://user:prod-redis-pw@redis.internal:6379/0"
+        "?ssl_cert_reqs=required&ssl_check_hostname=true"
+    )
+    settings = Settings(
+        _env_file=None,
+        ENV="production",
+        DATABASE_URL=_VALID_PROD_DB,
+        JWT_SECRET_KEY=_STRONG_PROD_SECRET,
+        CORS_ORIGINS=_VALID_PROD_CORS,
+        ALLOWED_HOSTS=_VALID_PROD_HOSTS,
+        RATE_LIMIT_ENABLED=True,
+        REDIS_URL=strict_url,
+        RATE_LIMIT_HMAC_SECRET=_STRONG_PROD_HMAC_SECRET,
+    )
+    assert settings.REDIS_URL is not None
+    assert settings.REDIS_URL.get_secret_value() == strict_url
 
 
 @pytest.mark.parametrize(
