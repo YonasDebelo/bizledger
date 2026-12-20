@@ -294,6 +294,8 @@ Vite runs on port `5173` and forwards `/api` requests to `http://127.0.0.1:8000`
 
 ```text
 bizledger/
+├── .github/
+│   └── workflows/ci.yml              # GitHub Actions CI (backend, frontend, Docker, Compose)
 ├── .gitignore                        # Ignores local .env, venv, node_modules, dist
 ├── README.md
 ├── docker-compose.yml                # Local PostgreSQL 16 service
@@ -341,13 +343,13 @@ bizledger/
 ## Known Limitations & Future Improvements
 
 ### Current Limitations
-- **CI/CD workflow pending:** GitHub Actions automated test/build workflows are not configured yet (Docker images, production Compose, and Nginx bootstrap/HTTPS configs are present; see [docs/deployment.md](docs/deployment.md)).
+- **Manual production deployment:** Cloud provisioning and server deployment remain manual (`docs/deployment.md`); GitHub Actions runs automated CI verification (`.github/workflows/ci.yml`) without pushing images or deploying over SSH.
 - **Auth workflow gaps**: No server-side JWT revocation list, password reset, email verification, or MFA.
 - **Single-snapshot closing model**: Reopening and re-closing replaces the active `DailyClosing` snapshot rather than maintaining an immutable multi-version audit trail.
 - **Single store & single currency**: Fixed to one store per user account and formatted in `ETB` (`CURRENCY_CODE = "ETB"`).
 - **Transaction status UI**: `Pending` and `Failed` transaction statuses exist in backend constraints and are excluded from completed totals, but UI creation/editing defaults all entries to `Completed`.
 
 ### Planned / Potential Improvements
-- Add CI/CD workflows (GitHub Actions running `pytest`, `alembic check`, `node --test`, `npm run build`, and container image checks), token revocation support, and password recovery.
+- Add automated post-deploy smoke verification/release tagging (optional CD), token revocation support, and password recovery.
 - Add an immutable closing-audit history table and CSV/PDF daily report exports.
 - Add multi-currency / multi-store support.
