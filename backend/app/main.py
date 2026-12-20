@@ -111,6 +111,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         redis_client: Redis | None = None
+        application.state.rate_limit_enabled = resolved_settings.RATE_LIMIT_ENABLED
         application.state.redis_client = None
         application.state.rate_limiter = None
         active_exception = False
@@ -152,6 +153,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         boundary_settings=resolved_settings,
         lifespan=lifespan,
     )
+    application.state.rate_limit_enabled = resolved_settings.RATE_LIMIT_ENABLED
     application.state.redis_client = None
     application.state.rate_limiter = None
 
