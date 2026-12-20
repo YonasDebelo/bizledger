@@ -1,0 +1,88 @@
+# Production Docker Compose topology for BizLedger.
+# Managed PostgreSQL and Managed Redis run externally over outbound TLS.
+#
+# Pre-deployment checklist:
+#   1. Verify subnet 172.30.240.0/28 does not overlap host Docker/VPN routes
+#      (`ip route`, `docker network ls`, `docker network inspect`).
+#   2. Create `/etc/bizledger/backend.env` from `.env.production.example` (chmod 0600).
+#   3. Add Stage 3 Nginx reverse-proxy & TLS configuration before public cutover.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: bizledger-backend:${BIZLEDGER_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    stop_grace_period: 20s
+    environment:
+      # Hardcode ENV=production so missing host env_file fails closed at startup
+      # rather than falling back to development defaults.
+      ENV: production
+    env_file:
+      # `required: false` allows offline `docker compose config` validation when
+      # `/etc/bizledger/backend.env` is absent locally; ENV=production above still
+      # ensures startup fails closed if the host file is missing on deployment.
+      - path: /etc/bizledger/backend.env
+        required: false
+    expose:
+      - "8000"
+    networks:
+      - bizledger_net
+    healthcheck:
+      # Send Host: APP_DOMAIN because TrustedHostMiddleware rejects loopback hosts
+      # in production. Python reads APP_DOMAIN from the loaded backend environment.
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, sys, urllib.request; req = urllib.request.Request('http://127.0.0.1:8000/api/health', headers={'Host': os.environ['APP_DOMAIN']}); resp = urllib.request.urlopen(req, timeout=5); sys.exit(0 if resp.status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: bizledger-frontend:${BIZLEDGER_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # Let's Encrypt certs and ACME webroot are written by Certbot on the host
+      # and mounted read-only into Nginx (Nginx only reads/serves challenge files).
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      bizledger_net:
+        ipv4_address: 172.30.240.10
+
+networks:
+  bizledger_net:
+    driver: bridge
+    # Do not set `internal: true`: backend requires outbound TLS to managed Postgres & Redis.
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.30.240.0/28
+          gateway: 172.30.240.1
