@@ -5,7 +5,8 @@
 #   1. Verify subnet 172.30.240.0/28 does not overlap host Docker/VPN routes
 #      (`ip route`, `docker network ls`, `docker network inspect`).
 #   2. Create `/etc/bizledger/backend.env` from `.env.production.example` (chmod 0600).
-#   3. Add Stage 3 Nginx reverse-proxy & TLS configuration before public cutover.
+#   3. Supply non-secret `APP_DOMAIN` to Compose (e.g. `export APP_DOMAIN=app.example.com`
+#      or `--env-file /etc/bizledger/frontend.env`) and follow `docs/deployment.md`.
 
 services:
   backend:
@@ -62,6 +63,10 @@ services:
     init: true
     security_opt:
       - no-new-privileges:true
+    environment:
+      # Non-secret public domain only; /etc/bizledger/backend.env is never loaded here.
+      # Entrypoint 25-bizledger-select-mode.sh fails closed if APP_DOMAIN is empty/invalid.
+      APP_DOMAIN: ${APP_DOMAIN:-}
     ports:
       - "80:80"
       - "443:443"

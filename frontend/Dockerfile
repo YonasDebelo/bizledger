@@ -15,7 +15,13 @@ RUN npm run build
 
 FROM nginx:1.27-alpine AS runtime
 
-RUN rm -rf /usr/share/nginx/html/*
+RUN rm -rf /usr/share/nginx/html/* /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
+COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY deploy/nginx/snippets /etc/nginx/snippets
+COPY deploy/nginx/templates /etc/nginx/bizledger-templates
+COPY deploy/nginx/25-bizledger-select-mode.sh /docker-entrypoint.d/25-bizledger-select-mode.sh
+RUN sed -i 's/\r$//' /docker-entrypoint.d/25-bizledger-select-mode.sh /etc/nginx/nginx.conf /etc/nginx/snippets/*.conf /etc/nginx/bizledger-templates/*.template \
+    && chmod 0755 /docker-entrypoint.d/25-bizledger-select-mode.sh
 
-EXPOSE 80
+EXPOSE 80 443

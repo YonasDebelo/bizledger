@@ -261,6 +261,7 @@ Vite runs on port `5173` and forwards `/api` requests to `http://127.0.0.1:8000`
 ---
 
 ## Running Tests & Production Build
+*(For production deployment with Docker Compose, Nginx TLS termination, and Let's Encrypt bootstrap/renewal, see [docs/deployment.md](docs/deployment.md).)*
 
 - **Backend tests** (requires an **isolated** PostgreSQL test database via explicit `TEST_DATABASE_URL` — never the development database — and optional isolated `TEST_REDIS_URL` for live Redis rate-limiter/concurrency integration tests, as enforced by [conftest.py](backend/tests/conftest.py) and [db_config.py](backend/tests/db_config.py)):
   Run from `backend/`:
@@ -296,7 +297,12 @@ bizledger/
 ├── .gitignore                        # Ignores local .env, venv, node_modules, dist
 ├── README.md
 ├── docker-compose.yml                # Local PostgreSQL 16 service
+├── docker-compose.prod.yml           # Production Compose (Nginx frontend + FastAPI backend)
+├── .env.production.example           # Production backend environment template
+├── deploy/
+│   └── nginx/                        # Bootstrap/HTTPS Nginx templates, snippets & mode selector
 ├── docs/
+│   ├── deployment.md                 # Production HTTPS & Certbot deployment runbook
 │   └── screenshots/                  # Desktop & mobile portfolio captures
 ├── backend/
 │   ├── .env.example                  # Development environment template
@@ -335,13 +341,13 @@ bizledger/
 ## Known Limitations & Future Improvements
 
 ### Current Limitations
-- **Deployment infrastructure pending (Phase 3)**: No production Dockerfiles, TLS reverse-proxy config (SPA history fallback + `/api` proxy + trusted `X-Forwarded-*` headers), or GitHub Actions CI workflows are included yet.
+- **CI/CD workflow pending:** GitHub Actions automated test/build workflows are not configured yet (Docker images, production Compose, and Nginx bootstrap/HTTPS configs are present; see [docs/deployment.md](docs/deployment.md)).
 - **Auth workflow gaps**: No server-side JWT revocation list, password reset, email verification, or MFA.
 - **Single-snapshot closing model**: Reopening and re-closing replaces the active `DailyClosing` snapshot rather than maintaining an immutable multi-version audit trail.
 - **Single store & single currency**: Fixed to one store per user account and formatted in `ETB` (`CURRENCY_CODE = "ETB"`).
 - **Transaction status UI**: `Pending` and `Failed` transaction statuses exist in backend constraints and are excluded from completed totals, but UI creation/editing defaults all entries to `Completed`.
 
 ### Planned / Potential Improvements
-- Add production container/reverse-proxy deployment configs (`Phase 3`), CI/CD workflows (GitHub Actions running `pytest`, `alembic check`, `node --test`, and `npm run build`), token revocation support, and password recovery.
+- Add CI/CD workflows (GitHub Actions running `pytest`, `alembic check`, `node --test`, `npm run build`, and container image checks), token revocation support, and password recovery.
 - Add an immutable closing-audit history table and CSV/PDF daily report exports.
 - Add multi-currency / multi-store support.

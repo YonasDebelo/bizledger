@@ -1,0 +1,23 @@
+# Bootstrap HTTP-only configuration used before the initial Let's Encrypt
+# certificate exists. Serves ACME HTTP-01 challenges without HTTPS redirects.
+
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 80;
+    server_name ${APP_DOMAIN};
+
+    client_max_body_size 1m;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    include /etc/nginx/snippets/spa-http.conf;
+}
