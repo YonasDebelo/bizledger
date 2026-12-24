@@ -1,6 +1,47 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { computeDifferencePreview } from "../src/utils/reconciliationPreview.js";
+import {
+  computeClosingPreview,
+  computeDifferencePreview,
+  computeExpectedCashPreview,
+} from "../src/utils/reconciliationPreview.js";
+
+function makeOpenClosing(overrides = {}) {
+  return {
+    status: "open",
+    opening_cash_status: "set",
+    opening_cash: "1000.00",
+    cash_income: "500.00",
+    cash_expenses: "100.00",
+    expected_cash: "1400.00",
+    counted_cash: null,
+    difference: null,
+    difference_status: null,
+    card_income: "250.00",
+    card_expenses: "50.00",
+    mobile_money_income: "150.00",
+    mobile_money_expenses: "25.00",
+    ...overrides,
+  };
+}
+
+describe("computeExpectedCashPreview", () => {
+  it("computes exact expected physical cash from opening cash and cash income/expenses", () => {
+    assert.equal(computeExpectedCashPreview("1000.00", "500.00", "100.00"), "1400.00");
+    assert.equal(computeExpectedCashPreview("1020", "500.00", "100.00"), "1420.00");
+    assert.equal(computeExpectedCashPreview("0", "0.00", "0.00"), "0.00");
+    assert.equal(computeExpectedCashPreview("0.10", "0.20", "0.05"), "0.25");
+    assert.equal(computeExpectedCashPreview("10.00", "0.00", "25.50"), "-15.50");
+  });
+
+  it("returns null for invalid or incomplete opening cash", () => {
+    assert.equal(computeExpectedCashPreview("", "500.00", "100.00"), null);
+    assert.equal(computeExpectedCashPreview("1020.", "500.00", "100.00"), null);
+    assert.equal(computeExpectedCashPreview("-10", "500.00", "100.00"), null);
+    assert.equal(computeExpectedCashPreview("12.345", "500.00", "100.00"), null);
+    assert.equal(computeExpectedCashPreview("abc", "500.00", "100.00"), null);
+  });
+});
 
 describe("computeDifferencePreview", () => {
   it("computes exact overage, shortfall, and balanced previews without float drift", () => {
@@ -20,6 +61,10 @@ describe("computeDifferencePreview", () => {
       difference: "0.20",
       status: "overage",
     });
+    assert.deepEqual(computeDifferencePreview("10.00", "-15.50"), {
+      difference: "25.50",
+      status: "overage",
+    });
   });
 
   it("returns null for missing expected cash or invalid input", () => {
@@ -27,5 +72,181 @@ describe("computeDifferencePreview", () => {
     assert.equal(computeDifferencePreview("", "100.00"), null);
     assert.equal(computeDifferencePreview("-10", "100.00"), null);
     assert.equal(computeDifferencePreview("12.345", "100.00"), null);
+  });
+});
+
+describe("computeClosingPreview", () => {
+  it("updates expected cash, difference, and status immediately for unsaved opening cash edits", () => {
+    const closing = makeOpenClosing({
+      counted_cash: "1400.00",
+      difference: "0.00",
+      difference_status: "balanced",
+    });
+
+    // Initial state: balanced
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing,
+        editingOpening: false,
+        openingInput: "1000.00",
+        countedInput: "1400.00",
+      }),
+      { expectedCash: "1400.00", difference: "0.00", differenceStatus: "balanced" }
+    );
+
+    // Unsaved edit to 1020 -> Expected 1420.00, Difference -20.00, Shortfall
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing,
+        editingOpening: true,
+        openingInput: "1020",
+        countedInput: "1400.00",
+      }),
+      { expectedCash: "1420.00", difference: "-20.00", differenceStatus: "shortfall" }
+    );
+
+    // Unsaved edit to 950 -> Expected 1350.00, Difference 50.00, Overage
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing,
+        editingOpening: true,
+        openingInput: "950.00",
+        countedInput: "1400.00",
+      }),
+      { expectedCash: "1350.00", difference: "50.00", differenceStatus: "overage" }
+    );
+  });
+
+  it("reverts to saved opening cash when editingOpening is cancelled", () => {
+    const closing = makeOpenClosing({
+      counted_cash: "1400.00",
+      difference: "0.00",
+      difference_status: "balanced",
+    });
+
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing,
+        editingOpening: false,
+        openingInput: "1000.00",
+        countedInput: "1400.00",
+      }),
+      { expectedCash: "1400.00", difference: "0.00", differenceStatus: "balanced" }
+    );
+  });
+
+  it("supports first-day opening cash entry and zero/decimal precision", () => {
+    const firstDay = makeOpenClosing({
+      opening_cash_status: "first_day",
+      opening_cash: null,
+      cash_income: "0.20",
+      cash_expenses: "0.10",
+      expected_cash: null,
+    });
+
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: firstDay,
+        editingOpening: true,
+        openingInput: "0.00",
+        countedInput: "0.10",
+      }),
+      { expectedCash: "0.10", difference: "0.00", differenceStatus: "balanced" }
+    );
+
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: firstDay,
+        editingOpening: true,
+        openingInput: "0",
+        countedInput: "0",
+      }),
+      { expectedCash: "0.10", difference: "-0.10", differenceStatus: "shortfall" }
+    );
+  });
+
+  it("never falls back to stale results on invalid or incomplete opening or counted inputs", () => {
+    const closingWithSavedDraft = makeOpenClosing({
+      counted_cash: "1400.00",
+      difference: "0.00",
+      difference_status: "balanced",
+    });
+
+    for (const badOpening of ["", "   ", "1020.", ".50", "-5", "abc", "10.123"]) {
+      assert.deepEqual(
+        computeClosingPreview({
+          isClosed: false,
+          closing: closingWithSavedDraft,
+          editingOpening: true,
+          openingInput: badOpening,
+          countedInput: "1400.00",
+        }),
+        { expectedCash: null, difference: null, differenceStatus: null }
+      );
+    }
+
+    for (const badCounted of ["", "   ", "1400.", ".50", "-1", "xyz", "1400.001"]) {
+      assert.deepEqual(
+        computeClosingPreview({
+          isClosed: false,
+          closing: closingWithSavedDraft,
+          editingOpening: false,
+          openingInput: "1000.00",
+          countedInput: badCounted,
+        }),
+        { expectedCash: "1400.00", difference: null, differenceStatus: null }
+      );
+    }
+  });
+
+  it("excludes digital payments from physical cash preview", () => {
+    const closing = makeOpenClosing({
+      opening_cash: "1000.00",
+      cash_income: "500.00",
+      cash_expenses: "100.00",
+      card_income: "99999.00",
+      card_expenses: "44444.00",
+      mobile_money_income: "88888.00",
+      mobile_money_expenses: "33333.00",
+    });
+
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing,
+        editingOpening: true,
+        openingInput: "1020",
+        countedInput: "1420.00",
+      }),
+      { expectedCash: "1420.00", difference: "0.00", differenceStatus: "balanced" }
+    );
+  });
+
+  it("preserves authoritative closed-day snapshot untouched", () => {
+    const closed = makeOpenClosing({
+      status: "closed",
+      opening_cash: "1020.00",
+      expected_cash: "1420.00",
+      counted_cash: "1400.00",
+      difference: "-20.00",
+      difference_status: "shortfall",
+    });
+
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: true,
+        closing: closed,
+        editingOpening: true,
+        openingInput: "9999.00",
+        countedInput: "9999.00",
+      }),
+      { expectedCash: "1420.00", difference: "-20.00", differenceStatus: "shortfall" }
+    );
   });
 });

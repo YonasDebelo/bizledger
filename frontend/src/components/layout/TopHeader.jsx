@@ -11,13 +11,14 @@ function getInitials(fullName) {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export default function TopHeader({ title, onLogout }) {
+export default function TopHeader({ title, datePickerDisabled = false, onLogout }) {
   const { user } = useAuth();
   const { businessDate, setBusinessDate } = useBusinessDate();
   const dateInputRef = useRef(null);
   const initials = getInitials(user?.full_name);
 
   function openDatePicker() {
+    if (datePickerDisabled) return;
     if (dateInputRef.current?.showPicker) {
       dateInputRef.current.showPicker();
     } else {
@@ -57,9 +58,10 @@ export default function TopHeader({ title, onLogout }) {
           <div className="relative">
             <button
               type="button"
+              disabled={datePickerDisabled}
               onClick={openDatePicker}
               aria-label={`Change business date (${formatBusinessDate(businessDate)})`}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-1.5 text-sm font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
             >
               <Calendar className="h-4 w-4 text-slate-500" aria-hidden="true" />
               <span>{formatBusinessDate(businessDate)}</span>
@@ -69,9 +71,10 @@ export default function TopHeader({ title, onLogout }) {
               ref={dateInputRef}
               type="date"
               aria-label="Business date"
+              disabled={datePickerDisabled}
               value={businessDate}
               onChange={(e) => {
-                if (e.target.value) setBusinessDate(e.target.value);
+                if (!datePickerDisabled && e.target.value) setBusinessDate(e.target.value);
               }}
               className="sr-only"
               tabIndex={-1}

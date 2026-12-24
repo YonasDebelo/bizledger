@@ -43,6 +43,11 @@ describe("closingsApi client", () => {
 
       assert.equal(calls[4].url, "/api/closings/2025-05-20/reopen");
       assert.equal(calls[4].init.method, "POST");
+
+      const ac = new AbortController();
+      await closingsApi.getByDate("2025-05-21", { signal: ac.signal });
+      assert.equal(calls[5].url, "/api/closings/2025-05-21");
+      assert.equal(calls[5].init.signal, ac.signal);
     } finally {
       globalThis.document = prevDocument;
       globalThis.fetch = prevFetch;

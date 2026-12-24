@@ -1,8 +1,9 @@
 import { apiRequest } from "./client.js";
 
 export const closingsApi = {
-  getByDate(businessDate) {
-    return apiRequest(`/api/closings/${businessDate}`);
+  getByDate(businessDate, options = {}) {
+    const requestOptions = options?.signal ? { signal: options.signal } : undefined;
+    return apiRequest(`/api/closings/${businessDate}`, requestOptions);
   },
 
   setOpeningCash(businessDate, openingCash) {

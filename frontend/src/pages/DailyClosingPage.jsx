@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, Loader2, Pencil } from "lucide-react";
 import { closingsApi } from "../api/closingsApi";
 import ClosingSummaryModal from "../components/closing/ClosingSummaryModal";
@@ -11,7 +11,17 @@ import {
   getOpeningBalanceProvenanceLabel,
   getOpeningCashMismatchAdvisory,
 } from "../utils/closingDisplay";
-import { computeDifferencePreview } from "../utils/reconciliationPreview";
+import {
+  buildClosingFormState,
+  buildDateResetState,
+  buildOpeningSaveState,
+  canSubmitClosingMutation,
+  isCurrentMutationResult,
+  isCurrentReadResult,
+  isMatchingBusinessDateResponse,
+  resolveRenderClosingState,
+} from "../utils/closingState";
+import { computeClosingPreview } from "../utils/reconciliationPreview";
 
 const AMOUNT_REGEX = /^\d{1,10}(?:\.\d{1,2})?$/;
 
@@ -42,6 +52,7 @@ export default function DailyClosingPage() {
   const { businessDate, setBusinessDate } = useBusinessDate();
 
   const [closing, setClosing] = useState(null);
+  const [settledBusinessDate, setSettledBusinessDate] = useState(businessDate);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -61,37 +72,171 @@ export default function DailyClosingPage() {
   const [reopening, setReopening] = useState(false);
   const [reopenError, setReopenError] = useState("");
 
-  const syncFormFromClosing = useCallback((data) => {
-    setClosing(data);
-    setOpeningInput(data.opening_cash ?? "");
-    setEditingOpening(data.status === "open" && data.opening_cash === null);
-    setCountedInput(data.counted_cash ?? "");
-    setOpeningError("");
-    setCountedError("");
-    setActionError("");
+  const mountedRef = useRef(true);
+  const activeBusinessDateRef = useRef(businessDate);
+  const readSeqRef = useRef(0);
+  const mutationSeqRef = useRef(0);
+  const mutationInFlightRef = useRef(false);
+  const readAbortRef = useRef(null);
+  const countedInputRef = useRef(countedInput);
+  countedInputRef.current = countedInput;
+
+  const applyClosingFormState = useCallback((next) => {
+    setClosing(next.closing);
+    setOpeningInput(next.openingInput);
+    setEditingOpening(next.editingOpening);
+    setCountedInput(next.countedInput);
+    countedInputRef.current = next.countedInput;
+    setOpeningError(next.openingError);
+    setCountedError(next.countedError);
+    setActionError(next.actionError);
   }, []);
 
-  const loadClosing = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const data = await closingsApi.getByDate(businessDate);
-      syncFormFromClosing(data);
-    } catch (err) {
-      setError(err.message || "Failed to load daily closing data.");
-    } finally {
-      setLoading(false);
-    }
-  }, [businessDate, syncFormFromClosing]);
+  const applyOpeningSaveState = useCallback((next) => {
+    setClosing(next.closing);
+    setOpeningInput(next.openingInput);
+    setEditingOpening(next.editingOpening);
+    setCountedInput(next.countedInput);
+    countedInputRef.current = next.countedInput;
+    setOpeningError(next.openingError);
+    setActionError(next.actionError);
+  }, []);
+
+  const applyDateResetState = useCallback((targetDate) => {
+    const reset = buildDateResetState();
+    setSettledBusinessDate(targetDate);
+    setClosing(reset.closing);
+    setOpeningInput(reset.openingInput);
+    setEditingOpening(reset.editingOpening);
+    setCountedInput(reset.countedInput);
+    countedInputRef.current = reset.countedInput;
+    setOpeningError(reset.openingError);
+    setCountedError(reset.countedError);
+    setActionError(reset.actionError);
+    setReopenError(reset.reopenError);
+    setSummaryModalOpen(reset.summaryModalOpen);
+    setReopenConfirmOpen(reset.reopenConfirmOpen);
+    setSavingOpening(reset.savingOpening);
+    setSavingCount(reset.savingCount);
+    setClosingDay(reset.closingDay);
+    setReopening(reset.reopening);
+  }, []);
+
+  const loadClosing = useCallback(
+    async (targetDate = activeBusinessDateRef.current) => {
+      readAbortRef.current?.abort();
+      const controller = new AbortController();
+      readAbortRef.current = controller;
+      const requestSeq = ++readSeqRef.current;
+
+      setLoading(true);
+      setError("");
+      setClosing(null);
+
+      try {
+        const data = await closingsApi.getByDate(targetDate, { signal: controller.signal });
+        if (
+          !isCurrentReadResult({
+            isMounted: mountedRef.current,
+            requestSeq,
+            activeSeq: readSeqRef.current,
+            requestDate: targetDate,
+            activeDate: activeBusinessDateRef.current,
+          })
+        ) {
+          return;
+        }
+        if (!isMatchingBusinessDateResponse(data, targetDate)) {
+          setClosing(null);
+          setError("Received closing data for an unexpected business date.");
+          return;
+        }
+        applyClosingFormState(buildClosingFormState(data));
+      } catch (err) {
+        if (err?.name === "AbortError") {
+          return;
+        }
+        if (
+          !isCurrentReadResult({
+            isMounted: mountedRef.current,
+            requestSeq,
+            activeSeq: readSeqRef.current,
+            requestDate: targetDate,
+            activeDate: activeBusinessDateRef.current,
+          })
+        ) {
+          return;
+        }
+        setClosing(null);
+        setError(err.message || "Failed to load daily closing data.");
+      } finally {
+        if (
+          isCurrentReadResult({
+            isMounted: mountedRef.current,
+            requestSeq,
+            activeSeq: readSeqRef.current,
+            requestDate: targetDate,
+            activeDate: activeBusinessDateRef.current,
+          })
+        ) {
+          setLoading(false);
+        }
+      }
+    },
+    [applyClosingFormState]
+  );
 
   useEffect(() => {
-    loadClosing();
-  }, [loadClosing]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      readAbortRef.current?.abort();
+      mutationSeqRef.current += 1;
+      mutationInFlightRef.current = false;
+    };
+  }, []);
 
-  const isClosed = closing?.status === "closed";
+  useEffect(() => {
+    activeBusinessDateRef.current = businessDate;
+    mutationSeqRef.current += 1;
+    mutationInFlightRef.current = false;
+    applyDateResetState(businessDate);
+    loadClosing(businessDate);
+    return () => {
+      readAbortRef.current?.abort();
+    };
+  }, [businessDate, applyDateResetState, loadClosing]);
+
+  const rawIsMutating = savingOpening || savingCount || closingDay || reopening;
+  const renderState = resolveRenderClosingState({
+    businessDate,
+    settledBusinessDate,
+    closing,
+    loading,
+    error,
+    summaryModalOpen,
+    reopenConfirmOpen,
+    reopenError,
+    isMutating: rawIsMutating,
+  });
+  const activeClosing = renderState.closing;
+  const isClosed = activeClosing?.status === "closed";
+  const isMutating = renderState.isMutating;
 
   async function handleSaveOpeningCash(event) {
     event.preventDefault();
+    if (
+      mutationInFlightRef.current ||
+      !canSubmitClosingMutation({
+        loading: renderState.loading,
+        isMutating,
+        closing: activeClosing,
+        businessDate,
+      }) ||
+      isClosed
+    ) {
+      return;
+    }
     setOpeningError("");
     setActionError("");
     const trimmed = openingInput.trim();
@@ -100,15 +245,54 @@ export default function DailyClosingPage() {
       return;
     }
 
+    const targetDate = businessDate;
+    const requestMutationSeq = ++mutationSeqRef.current;
+    mutationInFlightRef.current = true;
     setSavingOpening(true);
     try {
-      const updated = await closingsApi.setOpeningCash(businessDate, trimmed);
-      syncFormFromClosing(updated);
-      setEditingOpening(false);
+      const updated = await closingsApi.setOpeningCash(targetDate, trimmed);
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
+      if (!isMatchingBusinessDateResponse(updated, targetDate)) {
+        setOpeningError("Received closing data for an unexpected business date.");
+        return;
+      }
+      applyOpeningSaveState(buildOpeningSaveState(updated, countedInputRef.current));
     } catch (err) {
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
       setOpeningError(err.message || "Unable to save opening cash.");
     } finally {
-      setSavingOpening(false);
+      if (
+        isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        mutationInFlightRef.current = false;
+        setSavingOpening(false);
+      }
     }
   }
 
@@ -125,7 +309,7 @@ export default function DailyClosingPage() {
     }
 
     let explicitOpening = null;
-    if (closing?.opening_cash === null || editingOpening) {
+    if (activeClosing?.opening_cash === null || editingOpening) {
       const trimmedOpen = openingInput.trim();
       if (!AMOUNT_REGEX.test(trimmedOpen)) {
         setOpeningError("Enter a valid opening cash balance first.");
@@ -139,82 +323,237 @@ export default function DailyClosingPage() {
   }
 
   async function handleSaveCountedDraft() {
+    if (
+      mutationInFlightRef.current ||
+      !canSubmitClosingMutation({
+        loading: renderState.loading,
+        isMutating,
+        closing: activeClosing,
+        businessDate,
+      }) ||
+      isClosed
+    ) {
+      return;
+    }
     const { valid, counted, explicitOpening } = validateCountAndOpening();
     if (!valid) return;
 
+    const targetDate = businessDate;
+    const requestMutationSeq = ++mutationSeqRef.current;
+    mutationInFlightRef.current = true;
     setSavingCount(true);
     try {
-      const updated = await closingsApi.setCountedCash(businessDate, counted, explicitOpening);
-      syncFormFromClosing(updated);
+      const updated = await closingsApi.setCountedCash(targetDate, counted, explicitOpening);
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
+      if (!isMatchingBusinessDateResponse(updated, targetDate)) {
+        setActionError("Received closing data for an unexpected business date.");
+        return;
+      }
+      applyClosingFormState(buildClosingFormState(updated));
     } catch (err) {
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
       setActionError(err.message || "Unable to save counted cash.");
     } finally {
-      setSavingCount(false);
+      if (
+        isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        mutationInFlightRef.current = false;
+        setSavingCount(false);
+      }
     }
   }
 
   async function handleConfirmClose(event) {
     event.preventDefault();
+    if (
+      mutationInFlightRef.current ||
+      !canSubmitClosingMutation({
+        loading: renderState.loading,
+        isMutating,
+        closing: activeClosing,
+        businessDate,
+      }) ||
+      isClosed
+    ) {
+      return;
+    }
     const { valid, counted, explicitOpening } = validateCountAndOpening();
     if (!valid) return;
 
+    const targetDate = businessDate;
+    const requestMutationSeq = ++mutationSeqRef.current;
+    mutationInFlightRef.current = true;
     setClosingDay(true);
     try {
-      const closed = await closingsApi.closeDay(businessDate, counted, explicitOpening);
-      syncFormFromClosing(closed);
+      const closed = await closingsApi.closeDay(targetDate, counted, explicitOpening);
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
+      if (!isMatchingBusinessDateResponse(closed, targetDate)) {
+        setActionError("Received closing data for an unexpected business date.");
+        return;
+      }
+      applyClosingFormState(buildClosingFormState(closed));
       setSummaryModalOpen(true);
     } catch (err) {
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
       setActionError(err.message || "Unable to close business day.");
     } finally {
-      setClosingDay(false);
+      if (
+        isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        mutationInFlightRef.current = false;
+        setClosingDay(false);
+      }
     }
   }
 
   async function handleConfirmReopen() {
+    if (
+      mutationInFlightRef.current ||
+      !canSubmitClosingMutation({
+        loading: renderState.loading,
+        isMutating,
+        closing: activeClosing,
+        businessDate,
+      }) ||
+      !isClosed
+    ) {
+      return;
+    }
+    const targetDate = businessDate;
+    const requestMutationSeq = ++mutationSeqRef.current;
+    mutationInFlightRef.current = true;
     setReopening(true);
     setReopenError("");
     try {
-      const reopened = await closingsApi.reopenDay(businessDate);
-      syncFormFromClosing(reopened);
+      const reopened = await closingsApi.reopenDay(targetDate);
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
+      if (!isMatchingBusinessDateResponse(reopened, targetDate)) {
+        setReopenError("Received closing data for an unexpected business date.");
+        return;
+      }
+      applyClosingFormState(buildClosingFormState(reopened));
       setReopenConfirmOpen(false);
       setSummaryModalOpen(false);
     } catch (err) {
+      if (
+        !isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        return;
+      }
       setReopenError(err.message || "Unable to reopen business day.");
     } finally {
-      setReopening(false);
+      if (
+        isCurrentMutationResult({
+          isMounted: mountedRef.current,
+          requestMutationSeq,
+          activeMutationSeq: mutationSeqRef.current,
+          requestDate: targetDate,
+          activeDate: activeBusinessDateRef.current,
+        })
+      ) {
+        mutationInFlightRef.current = false;
+        setReopening(false);
+      }
     }
   }
 
-  const livePreview =
-    !isClosed && closing?.expected_cash !== null
-      ? computeDifferencePreview(countedInput, closing?.expected_cash)
-      : null;
-
-  const displayedDifference = isClosed
-    ? closing?.difference
-    : livePreview
-      ? livePreview.difference
-      : closing?.difference ?? null;
-
-  const displayedDifferenceStatus = isClosed
-    ? closing?.difference_status
-    : livePreview
-      ? livePreview.status
-      : closing?.difference_status ?? null;
+  const {
+    expectedCash: displayedExpectedCash,
+    difference: displayedDifference,
+    differenceStatus: displayedDifferenceStatus,
+  } = computeClosingPreview({
+    isClosed,
+    closing: activeClosing,
+    editingOpening,
+    openingInput,
+    countedInput,
+  });
 
   const isShortfall = displayedDifferenceStatus === "shortfall";
   const isOverage = displayedDifferenceStatus === "overage";
-  const provenanceLabel = getOpeningBalanceProvenanceLabel(closing);
-  const mismatchAdvisory = getOpeningCashMismatchAdvisory(closing);
+  const provenanceLabel = getOpeningBalanceProvenanceLabel(activeClosing);
+  const mismatchAdvisory = getOpeningCashMismatchAdvisory(activeClosing);
 
   return (
-    <AppShell title="Daily closing">
-      {loading ? (
+    <AppShell title="Daily closing" datePickerDisabled={isMutating}>
+      {renderState.loading ? (
         <LoadingState message="Loading daily closing details..." />
-      ) : error ? (
-        <ErrorState title="Failed to load data" description={error} onRetry={loadClosing} />
+      ) : renderState.error ? (
+        <ErrorState
+          title="Failed to load data"
+          description={renderState.error}
+          onRetry={() => loadClosing(businessDate)}
+        />
       ) : (
-        closing && (
+        activeClosing && (
           <div className="max-w-xl mx-auto space-y-4">
             {/* Closed Day Banner matching Page 5 */}
             {isClosed && (
@@ -222,7 +561,7 @@ export default function DailyClosingPage() {
                 <div className="flex items-center gap-2 text-sm font-medium text-emerald-900">
                   <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
                   <span>
-                    {formatBusinessDate(closing.business_date)} is closed. Transactions are locked.
+                    {formatBusinessDate(activeClosing.business_date)} is closed. Transactions are locked.
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -235,11 +574,12 @@ export default function DailyClosingPage() {
                   </button>
                   <button
                     type="button"
+                    disabled={isMutating}
                     onClick={() => {
                       setReopenError("");
                       setReopenConfirmOpen(true);
                     }}
-                    className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+                    className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
                   >
                     Reopen day
                   </button>
@@ -248,13 +588,13 @@ export default function DailyClosingPage() {
             )}
 
             {/* Opening Cash Rule Guidance Banners */}
-            {!isClosed && closing.opening_cash_status === "previous_day_open" && (
+            {!isClosed && activeClosing.opening_cash_status === "previous_day_open" && (
               <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 text-xs text-amber-900">
                   <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
                     <p className="font-semibold">
-                      Previous recorded day ({formatBusinessDate(closing.previous_open_date)}) is
+                      Previous recorded day ({formatBusinessDate(activeClosing.previous_open_date)}) is
                       still open
                     </p>
                     <p className="mt-0.5">
@@ -265,15 +605,18 @@ export default function DailyClosingPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setBusinessDate(closing.previous_open_date)}
-                  className="rounded-xl border border-amber-300 bg-white hover:bg-amber-100/50 px-3 py-1.5 text-xs font-semibold text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+                  disabled={isMutating}
+                  onClick={() => {
+                    if (!isMutating) setBusinessDate(activeClosing.previous_open_date);
+                  }}
+                  className="rounded-xl border border-amber-300 bg-white hover:bg-amber-100/50 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
                 >
-                  Open {formatBusinessDate(closing.previous_open_date)}
+                  Open {formatBusinessDate(activeClosing.previous_open_date)}
                 </button>
               </div>
             )}
 
-            {!isClosed && closing.opening_cash_status === "first_day" && (
+            {!isClosed && activeClosing.opening_cash_status === "first_day" && (
               <div className="rounded-2xl bg-blue-50 border border-blue-100 px-4 py-3 flex items-start gap-2.5 text-xs text-brand-navy">
                 <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
@@ -312,19 +655,20 @@ export default function DailyClosingPage() {
                   {!editingOpening ? (
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-slate-900">
-                        {closing.opening_cash !== null
-                          ? formatCurrency(closing.opening_cash)
+                        {activeClosing.opening_cash !== null
+                          ? formatCurrency(activeClosing.opening_cash)
                           : "Not set"}
                       </span>
                       {!isClosed && (
                         <button
                           type="button"
+                          disabled={isMutating}
                           onClick={() => {
-                            setOpeningInput(closing.opening_cash ?? "");
+                            setOpeningInput(activeClosing.opening_cash ?? "");
                             setEditingOpening(true);
                           }}
                           aria-label="Edit opening cash"
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-brand-blue hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-brand-blue hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                         >
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                           <span>Edit</span>
@@ -344,6 +688,7 @@ export default function DailyClosingPage() {
                         <input
                           type="text"
                           inputMode="decimal"
+                          disabled={isMutating}
                           aria-label="Opening cash amount"
                           aria-invalid={Boolean(openingError)}
                           aria-describedby={openingError ? "opening-cash-error" : undefined}
@@ -353,7 +698,7 @@ export default function DailyClosingPage() {
                             if (openingError) setOpeningError("");
                           }}
                           placeholder="0.00"
-                          className={`w-full rounded-xl border pl-12 pr-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
+                          className={`w-full rounded-xl border pl-12 pr-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                             openingError
                               ? "border-red-500 focus:border-red-500"
                               : "border-slate-300 focus:border-brand-blue"
@@ -362,21 +707,22 @@ export default function DailyClosingPage() {
                       </div>
                       <button
                         type="submit"
-                        disabled={savingOpening}
+                        disabled={isMutating}
                         className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 inline-flex items-center gap-1.5"
                       >
                         {savingOpening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                         <span>Save</span>
                       </button>
-                      {closing.opening_cash !== null && (
+                      {activeClosing.opening_cash !== null && (
                         <button
                           type="button"
+                          disabled={isMutating}
                           onClick={() => {
-                            setOpeningInput(closing.opening_cash ?? "");
+                            setOpeningInput(activeClosing.opening_cash ?? "");
                             setOpeningError("");
                             setEditingOpening(false);
                           }}
-                          className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+                          className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                         >
                           Cancel
                         </button>
@@ -393,13 +739,13 @@ export default function DailyClosingPage() {
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-slate-600">Cash income</span>
                   <span className="font-semibold text-emerald-700">
-                    + {formatCurrency(closing.cash_income)}
+                    + {formatCurrency(activeClosing.cash_income)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-slate-600">Cash expenses</span>
                   <span className="font-semibold text-red-600">
-                    − {formatCurrency(closing.cash_expenses)}
+                    − {formatCurrency(activeClosing.cash_expenses)}
                   </span>
                 </div>
               </div>
@@ -409,7 +755,7 @@ export default function DailyClosingPage() {
                 <div className="flex items-center justify-between">
                   <span className="text-base font-bold text-slate-900">Expected cash (A)</span>
                   <span className="text-xl font-bold text-brand-blue">
-                    {closing.expected_cash !== null ? formatCurrency(closing.expected_cash) : "—"}
+                    {displayedExpectedCash !== null ? formatCurrency(displayedExpectedCash) : "—"}
                   </span>
                 </div>
                 <p className="text-xs text-slate-600">
@@ -432,7 +778,7 @@ export default function DailyClosingPage() {
                         id="counted-cash"
                         type="text"
                         inputMode="decimal"
-                        disabled={isClosed}
+                        disabled={isClosed || isMutating}
                         aria-invalid={Boolean(countedError)}
                         aria-describedby={
                           countedError ? "counted-cash-hint counted-cash-error" : "counted-cash-hint"
@@ -458,7 +804,7 @@ export default function DailyClosingPage() {
                     {!isClosed && (
                       <button
                         type="button"
-                        disabled={savingCount || closingDay}
+                        disabled={isMutating}
                         onClick={handleSaveCountedDraft}
                         className="text-xs font-semibold text-slate-700 hover:text-brand-blue underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue disabled:opacity-50"
                       >
@@ -501,10 +847,10 @@ export default function DailyClosingPage() {
                   <div className="space-y-0.5">
                     <p className="font-semibold">Only cash transactions affect physical cash.</p>
                     <p className="text-slate-600">
-                      Card ({formatCurrency(closing.card_income)} in /{" "}
-                      {formatCurrency(closing.card_expenses)} out) and Mobile Money (
-                      {formatCurrency(closing.mobile_money_income)} in /{" "}
-                      {formatCurrency(closing.mobile_money_expenses)} out) do not impact cash in
+                      Card ({formatCurrency(activeClosing.card_income)} in /{" "}
+                      {formatCurrency(activeClosing.card_expenses)} out) and Mobile Money (
+                      {formatCurrency(activeClosing.mobile_money_income)} in /{" "}
+                      {formatCurrency(activeClosing.mobile_money_expenses)} out) do not impact cash in
                       hand.
                     </p>
                   </div>
@@ -530,7 +876,7 @@ export default function DailyClosingPage() {
                 ) : (
                   <button
                     type="submit"
-                    disabled={closingDay}
+                    disabled={isMutating}
                     className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-3 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors inline-flex items-center justify-center gap-2"
                   >
                     {closingDay && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -544,8 +890,8 @@ export default function DailyClosingPage() {
       )}
 
       <ClosingSummaryModal
-        open={summaryModalOpen}
-        closing={closing}
+        open={renderState.summaryModalOpen}
+        closing={activeClosing}
         onClose={() => setSummaryModalOpen(false)}
         onRequestReopen={() => {
           setReopenError("");
@@ -554,12 +900,12 @@ export default function DailyClosingPage() {
       />
 
       <ConfirmDialog
-        open={reopenConfirmOpen}
+        open={renderState.reopenConfirmOpen}
         title="Reopen business day?"
         description={`Reopening ${formatBusinessDate(businessDate)} will unlock transactions and clear the current closing snapshot. You will need to close the day again after making corrections.`}
         confirmLabel="Reopen day"
         loading={reopening}
-        error={reopenError}
+        error={renderState.reopenError}
         onCancel={() => {
           setReopenConfirmOpen(false);
           setReopenError("");
