@@ -20,6 +20,8 @@ describe("transactionsApi client", () => {
       await transactionsApi.list({
         business_date: "2025-05-20",
         search: "",
+        entry_scope: "cash_movement",
+        entry_kind: "bank_deposit",
         type: "income",
         payment_method: "mobile_money",
         page: 2,
@@ -28,7 +30,7 @@ describe("transactionsApi client", () => {
 
       assert.equal(
         calls[0].url,
-        "/api/transactions?business_date=2025-05-20&type=income&payment_method=mobile_money&page=2&page_size=8"
+        "/api/transactions?business_date=2025-05-20&entry_scope=cash_movement&entry_kind=bank_deposit&type=income&payment_method=mobile_money&page=2&page_size=8"
       );
       assert.equal(calls[0].init.method, "GET");
       assert.equal(calls[0].init.credentials, "include");
@@ -230,6 +232,63 @@ describe("transactionsApi client", () => {
         () => transactionsApi.create({ amount: "10.00" }, { idempotencyKey: key, timeoutMs: 25 }),
         (err) => err?.name === "AbortError"
       );
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("supports creating and replaying cash movement transactions safely", async () => {
+    const prevDocument = globalThis.document;
+    const prevFetch = globalThis.fetch;
+    const key = "44444444-4444-4444-8444-444444444444";
+    const calls = [];
+
+    globalThis.document = { cookie: "csrf_token=tok123" };
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(
+        JSON.stringify({
+          id: 108,
+          entry_kind: "bank_deposit",
+          type: "cash_out",
+          amount: "5000.00",
+          description: "Bank deposit",
+          category: "Cash movement",
+          payment_method: "cash",
+          business_date: "2026-04-01",
+          transaction_time: "15:00:00",
+        }),
+        {
+          status: calls.length === 1 ? 201 : 200,
+          headers: {
+            "content-type": "application/json",
+            ...(calls.length === 2 ? { "Idempotency-Replayed": "true" } : {}),
+          },
+        }
+      );
+    };
+
+    const payload = {
+      entry_kind: "bank_deposit",
+      type: "cash_out",
+      amount: "5000.00",
+      description: "Bank deposit",
+      category: "Cash movement",
+      payment_method: "cash",
+      business_date: "2026-04-01",
+      transaction_time: "15:00:00",
+    };
+
+    try {
+      const created = await transactionsApi.create(payload, { idempotencyKey: key });
+      const replayed = await transactionsApi.create(payload, { idempotencyKey: key });
+      assert.equal(created.id, 108);
+      assert.equal(created.entry_kind, "bank_deposit");
+      assert.equal(replayed.id, 108);
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].init.headers.get("Idempotency-Key"), key);
+      assert.equal(calls[1].init.headers.get("Idempotency-Key"), key);
     } finally {
       globalThis.document = prevDocument;
       globalThis.fetch = prevFetch;

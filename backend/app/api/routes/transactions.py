@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_current_user_for_mutation
 from app.core.database import get_db
-from app.models.transaction import PaymentMethod, TransactionType
+from app.models.transaction import EntryKind, EntryScope, PaymentMethod, TransactionType
 from app.models.user import User
 from app.schemas.transaction import (
     TransactionCreate,
@@ -21,6 +21,7 @@ from app.services.transaction_service import (
     IdempotencyConflictError,
     IdempotencyDeletedTransactionError,
     IdempotencyPayloadMismatchError,
+    TransactionClassificationError,
     TransactionNotFoundError,
     create_transaction_with_idempotency,
     delete_transaction,
@@ -76,6 +77,8 @@ def parse_idempotency_key(request: Request) -> uuid.UUID | None:
 def list_user_transactions(
     business_date: date | None = Query(default=None),
     search: str | None = Query(default=None, max_length=120),
+    entry_scope: EntryScope = Query(default=EntryScope.ALL),
+    entry_kind: EntryKind | None = Query(default=None),
     type: TransactionType | None = Query(default=None),
     payment_method: PaymentMethod | None = Query(default=None),
     digital_only: bool = Query(default=False),
@@ -90,6 +93,8 @@ def list_user_transactions(
         user_id=current_user.id,
         business_date=business_date,
         search=search,
+        entry_scope=entry_scope,
+        entry_kind=entry_kind,
         tx_type=type,
         payment_method=payment_method,
         digital_only=digital_only,
@@ -185,11 +190,13 @@ def update_user_transaction(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    except BusinessDayClosedError as exc:
+    except TransactionClassificationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
+    except BusinessDayClosedError as exc:
+        return _conflict_response(exc)
     return TransactionResponse.model_validate(tx)
 
 
@@ -212,8 +219,5 @@ def delete_user_transaction(
             detail=str(exc),
         ) from exc
     except BusinessDayClosedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        ) from exc
+        return _conflict_response(exc)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,6 +1,15 @@
 import { Eye, Pencil, Trash2 } from "lucide-react";
 import { formatCurrency, formatTime12h } from "../../utils/formatters";
-import { PaymentMethodBadge } from "../common/Badge";
+import { getSignedAmountSpec } from "../../utils/transactionClassification";
+import { PaymentMethodBadge, TypeLabel } from "../common/Badge";
+
+function getAmountTextClass(tone) {
+  if (tone === "income") return "text-emerald-700";
+  if (tone === "expense") return "text-red-600";
+  if (tone === "movement_in") return "text-brand-navy";
+  if (tone === "movement_out") return "text-slate-900";
+  return "text-slate-700";
+}
 
 export default function TransactionCardList({
   transactions,
@@ -12,30 +21,26 @@ export default function TransactionCardList({
   return (
     <div className="md:hidden space-y-3">
       {transactions.map((tx) => {
-        const isIncome = tx.type === "income";
-        const signedAmount = formatCurrency(
-          isIncome ? tx.amount : `-${tx.amount}`,
-          { signed: true }
-        );
+        const { signedAmountValue, isUnknown, tone } = getSignedAmountSpec(tx);
+        const signedAmount = formatCurrency(signedAmountValue, { signed: !isUnknown });
 
         return (
           <div
             key={tx.id}
-            className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs space-y-2.5"
+            className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs space-y-2.5 overflow-hidden"
           >
             <div className="flex items-start justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => onView(tx)}
-                className="text-left text-sm font-semibold text-slate-900 hover:text-brand-blue rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
-              >
-                {tx.description}
-              </button>
-              <span
-                className={`text-sm font-bold whitespace-nowrap ${
-                  isIncome ? "text-emerald-700" : "text-red-600"
-                }`}
-              >
+              <div className="flex-1 min-w-0 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => onView(tx)}
+                  className="w-full max-w-full text-left text-sm font-semibold text-slate-900 hover:text-brand-blue rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue block break-words"
+                >
+                  {tx.description}
+                </button>
+                <TypeLabel entry={tx} asBadge />
+              </div>
+              <span className={`text-sm font-bold whitespace-nowrap shrink-0 tabular-nums ${getAmountTextClass(tone)}`}>
                 {signedAmount}
               </span>
             </div>

@@ -8,7 +8,16 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.models.transaction import PaymentMethod, Transaction, TransactionStatus, TransactionType
+from app.models.transaction import (
+    CASH_MOVEMENT_KINDS,
+    EntryKind,
+    EntryScope,
+    PaymentMethod,
+    Transaction,
+    TransactionStatus,
+    TransactionType,
+    resolve_classification_fields,
+)
 from app.models.transaction_idempotency import TransactionIdempotencyKey
 from app.schemas.transaction import TransactionCreate, TransactionUpdate
 from app.services.closing_service import acquire_user_day_lock, ensure_days_open
@@ -16,6 +25,10 @@ from app.services.closing_service import acquire_user_day_lock, ensure_days_open
 
 class TransactionNotFoundError(Exception):
     """Raised when a transaction does not exist or is not owned by the current user."""
+
+
+class TransactionClassificationError(Exception):
+    """Raised when a transaction update has an invalid or conflicting classification combination."""
 
 
 class IdempotencyConflictError(Exception):
@@ -39,7 +52,13 @@ class CreateTransactionResult:
 
 
 def compute_transaction_request_hash(payload: TransactionCreate) -> str:
-    """Compute a deterministic SHA-256 hex digest of the validated TransactionCreate payload."""
+    """
+    Compute a deterministic SHA-256 hex digest of the validated TransactionCreate payload.
+
+    Preserves the exact 7-field canonical representation for EntryKind.OPERATING so all
+    pre-existing operating idempotency keys remain bit-for-bit compatible, while including
+    entry_kind for non-operating physical cash movements.
+    """
     canonical = {
         "amount": f"{payload.amount:.2f}",
         "business_date": payload.business_date.isoformat(),
@@ -49,6 +68,8 @@ def compute_transaction_request_hash(payload: TransactionCreate) -> str:
         "transaction_time": payload.transaction_time.isoformat(timespec="microseconds"),
         "type": payload.type.value,
     }
+    if payload.entry_kind != EntryKind.OPERATING:
+        canonical["entry_kind"] = payload.entry_kind.value
     encoded = json.dumps(
         canonical,
         sort_keys=True,
@@ -113,6 +134,8 @@ def list_transactions(
     user_id: int,
     business_date: date | None = None,
     search: str | None = None,
+    entry_scope: EntryScope = EntryScope.ALL,
+    entry_kind: EntryKind | None = None,
     tx_type: TransactionType | None = None,
     payment_method: PaymentMethod | None = None,
     digital_only: bool = False,
@@ -124,6 +147,16 @@ def list_transactions(
 
     if business_date is not None:
         stmt = stmt.where(Transaction.business_date == business_date)
+
+    if entry_scope == EntryScope.OPERATING:
+        stmt = stmt.where(Transaction.entry_kind == EntryKind.OPERATING.value)
+    elif entry_scope == EntryScope.CASH_MOVEMENT:
+        stmt = stmt.where(
+            Transaction.entry_kind.in_([kind.value for kind in CASH_MOVEMENT_KINDS])
+        )
+
+    if entry_kind is not None:
+        stmt = stmt.where(Transaction.entry_kind == entry_kind.value)
 
     if tx_type is not None:
         stmt = stmt.where(Transaction.type == tx_type.value)
@@ -191,6 +224,7 @@ def create_transaction_with_idempotency(
                 user_id=user_id,
                 business_date=payload.business_date,
                 transaction_time=payload.transaction_time,
+                entry_kind=payload.entry_kind.value,
                 type=payload.type.value,
                 amount=payload.amount,
                 description=payload.description,
@@ -229,6 +263,7 @@ def create_transaction_with_idempotency(
             user_id=user_id,
             business_date=payload.business_date,
             transaction_time=payload.transaction_time,
+            entry_kind=payload.entry_kind.value,
             type=payload.type.value,
             amount=payload.amount,
             description=payload.description,
@@ -313,11 +348,33 @@ def update_transaction(
     if tx is None:
         raise TransactionNotFoundError("Transaction not found.")
 
-    tx.type = payload.type.value
+    target_entry_kind = (
+        payload.entry_kind if payload.entry_kind is not None else EntryKind(tx.entry_kind)
+    )
+    if payload.category is not None:
+        effective_category = payload.category
+    elif target_entry_kind == EntryKind(tx.entry_kind):
+        effective_category = tx.category
+    else:
+        effective_category = None
+
+    try:
+        resolved_type, resolved_method, resolved_category = resolve_classification_fields(
+            entry_kind=target_entry_kind,
+            tx_type=payload.type,
+            payment_method=payload.payment_method,
+            category=effective_category,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise TransactionClassificationError(str(exc)) from exc
+
+    tx.entry_kind = target_entry_kind.value
+    tx.type = resolved_type.value
     tx.description = payload.description
-    tx.category = payload.category
+    tx.category = resolved_category
     tx.amount = payload.amount
-    tx.payment_method = payload.payment_method.value
+    tx.payment_method = resolved_method.value
     tx.business_date = payload.business_date
     tx.transaction_time = payload.transaction_time
     try:

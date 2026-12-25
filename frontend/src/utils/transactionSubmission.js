@@ -3,6 +3,12 @@
  * immutable submission snapshots, and error/conflict classification.
  */
 
+import {
+  ENTRY_KINDS,
+  isValidClassificationPayload,
+  resolveTransactionClassification,
+} from "./transactionClassification.js";
+
 export const UUIDV4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -67,6 +73,7 @@ export function generateIdempotencyKey(cryptoApi = globalThis.crypto) {
  */
 export function createImmutableTransactionSnapshot(payload) {
   return Object.freeze({
+    entry_kind: payload.entry_kind || ENTRY_KINDS.OPERATING,
     type: payload.type,
     amount: payload.amount,
     description: payload.description,
@@ -84,17 +91,18 @@ export function createImmutableTransactionSnapshot(payload) {
  * @returns {boolean}
  */
 export function isValidCreatedTransactionResponse(data) {
-  return Boolean(
-    data &&
-      typeof data === "object" &&
-      data.id !== undefined &&
-      data.id !== null &&
-      typeof data.business_date === "string" &&
-      data.business_date.length > 0 &&
-      typeof data.amount === "string" &&
-      typeof data.type === "string" &&
-      typeof data.payment_method === "string"
-  );
+  return isValidClassificationPayload(data);
+}
+
+/**
+ * Return a customer-readable label prefix for an unresolved attempt snapshot.
+ *
+ * @param {object | null | undefined} snapshot
+ * @returns {string}
+ */
+export function getAttemptClassificationLabel(snapshot) {
+  const cls = resolveTransactionClassification(snapshot);
+  return cls.isUnknown ? "Transaction" : cls.shortLabel;
 }
 
 export const CONFLICT_CODES = Object.freeze({

@@ -32,6 +32,10 @@ def test_models_registered_and_use_numeric_precision() -> None:
         "cash_expenses_snapshot",
         "digital_income_snapshot",
         "digital_expenses_snapshot",
+        "bank_deposits_snapshot",
+        "bank_withdrawals_snapshot",
+        "owner_withdrawals_snapshot",
+        "owner_contributions_snapshot",
         "expected_cash_snapshot",
         "difference_snapshot",
     ):

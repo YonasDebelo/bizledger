@@ -5,6 +5,7 @@ import { dashboardApi } from "../api/dashboardApi";
 import ReconciliationBanner from "../components/closing/ReconciliationBanner";
 import KpiCard from "../components/common/KpiCard";
 import { ErrorState, LoadingState } from "../components/common/StateFeedback";
+import CashMovementsBreakdown from "../components/dashboard/CashMovementsBreakdown";
 import PaymentMethodBreakdown from "../components/dashboard/PaymentMethodBreakdown";
 import RecentTransactionsCard from "../components/dashboard/RecentTransactionsCard";
 import AppShell from "../components/layout/AppShell";
@@ -41,6 +42,7 @@ export default function DashboardPage() {
 
   const isNegativeNet = summary && String(summary.net_movement).startsWith("-");
   const hasExpectedCash = closing && closing.expected_cash !== null;
+  const isNegativeExpected = hasExpectedCash && String(closing.expected_cash).startsWith("-");
 
   return (
     <AppShell title="Dashboard">
@@ -55,12 +57,12 @@ export default function DashboardPage() {
       ) : (
         summary && (
           <div className="space-y-6">
-            {/* 4-Card KPI Grid matching Pages 1 & 11 */}
+            {/* 4-Card KPI Grid */}
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
               <KpiCard
                 title="Total income"
                 value={formatCurrency(summary.total_income)}
-                sublabel="All completed income"
+                sublabel="All operating income"
                 icon={TrendingUp}
                 iconBgClass="bg-emerald-50 text-emerald-600"
                 valueClass="text-emerald-600"
@@ -68,15 +70,15 @@ export default function DashboardPage() {
               <KpiCard
                 title="Total expenses"
                 value={formatCurrency(summary.total_expenses)}
-                sublabel="All completed expenses"
+                sublabel="All operating expenses"
                 icon={TrendingDown}
                 iconBgClass="bg-red-50 text-red-600"
                 valueClass="text-slate-900"
               />
               <KpiCard
-                title="Net movement"
+                title="Net operating movement"
                 value={formatCurrency(summary.net_movement, { signed: true })}
-                sublabel="Income − Expenses"
+                sublabel="Income minus expenses"
                 icon={Activity}
                 iconBgClass={
                   isNegativeNet
@@ -92,16 +94,24 @@ export default function DashboardPage() {
                   closing?.status === "closed"
                     ? "Day closed"
                     : hasExpectedCash
-                      ? "Opening + Cash net"
+                      ? "Opening + Drawer net"
                       : "Set opening cash in Daily closing"
                 }
                 icon={Wallet}
-                iconBgClass="bg-blue-50 text-brand-blue"
-                valueClass={hasExpectedCash ? "text-slate-900" : "text-slate-600"}
+                iconBgClass={isNegativeExpected ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-brand-blue"}
+                valueClass={
+                  isNegativeExpected
+                    ? "text-amber-800"
+                    : hasExpectedCash
+                      ? "text-slate-900"
+                      : "text-slate-600"
+                }
               />
             </div>
 
             <ReconciliationBanner closing={closing} />
+
+            <CashMovementsBreakdown summary={summary} />
 
             <PaymentMethodBreakdown summary={summary} />
 

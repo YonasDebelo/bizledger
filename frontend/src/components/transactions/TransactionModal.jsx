@@ -1,8 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Building2,
+  Check,
+  Info,
+  Loader2,
+  UserMinus,
+  UserPlus,
+  X,
+} from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useModalAccessibility } from "../../hooks/useModalAccessibility";
 import { CURRENCY_CODE, getLocalIsoDate } from "../../utils/formatters";
+import {
+  buildClassificationPayload,
+  CASH_MOVEMENT_OPTIONS,
+  detectScopeBoundaryChange,
+  ENTRY_KINDS,
+  resolveNextMovementDescription,
+  resolveTransactionClassification,
+} from "../../utils/transactionClassification";
 import {
   classifyCreationError,
   createImmutableTransactionSnapshot,
@@ -14,6 +33,13 @@ const CATEGORIES = ["Sales", "Supplies", "Expenses", "Utilities", "Transport", "
 const AMOUNT_REGEX = /^\d{1,10}(?:\.\d{1,2})?$/;
 const ZERO_AMOUNT_REGEX = /^0+(?:\.0{1,2})?$/;
 
+const MOVEMENT_ICON_MAP = {
+  [ENTRY_KINDS.BANK_WITHDRAWAL]: Building2,
+  [ENTRY_KINDS.OWNER_CONTRIBUTION]: UserPlus,
+  [ENTRY_KINDS.BANK_DEPOSIT]: Building2,
+  [ENTRY_KINDS.OWNER_WITHDRAWAL]: UserMinus,
+};
+
 function getCurrentLocalTimeHHMM() {
   const now = new Date();
   const hours = String(now.getHours()).padStart(2, "0");
@@ -21,7 +47,66 @@ function getCurrentLocalTimeHHMM() {
   return `${hours}:${minutes}`;
 }
 
-export default function TransactionModal({
+function buildInitialForm(initialTransaction, unresolvedAttempt, defaultBusinessDate) {
+  if (!initialTransaction && unresolvedAttempt?.snapshot) {
+    const snap = unresolvedAttempt.snapshot;
+    const cls = resolveTransactionClassification(snap);
+    return {
+      entryMode: cls.isCashMovement ? "cash_movement" : snap.type === "expense" ? "expense" : "income",
+      movementKind: cls.isCashMovement ? cls.entryKind : "",
+      amount: snap.amount || "",
+      description: snap.description || "",
+      category: cls.isCashMovement ? "Sales" : snap.category || "Sales",
+      payment_method: cls.isCashMovement ? "cash" : snap.payment_method || "cash",
+      business_date: snap.business_date || defaultBusinessDate || getLocalIsoDate(),
+      transaction_time: (snap.transaction_time || "09:00").slice(0, 5),
+    };
+  }
+
+  if (initialTransaction) {
+    const cls = resolveTransactionClassification(initialTransaction);
+    if (cls.isCashMovement) {
+      return {
+        entryMode: "cash_movement",
+        movementKind: cls.entryKind,
+        amount: initialTransaction.amount,
+        description: initialTransaction.description,
+        category: "Sales",
+        payment_method: "cash",
+        business_date: initialTransaction.business_date,
+        transaction_time: (initialTransaction.transaction_time || "09:00").slice(0, 5),
+      };
+    }
+    return {
+      entryMode: initialTransaction.type === "expense" ? "expense" : "income",
+      movementKind: "",
+      amount: initialTransaction.amount,
+      description: initialTransaction.description,
+      category: initialTransaction.category || "Sales",
+      payment_method: initialTransaction.payment_method || "cash",
+      business_date: initialTransaction.business_date,
+      transaction_time: (initialTransaction.transaction_time || "09:00").slice(0, 5),
+    };
+  }
+
+  return {
+    entryMode: "income",
+    movementKind: "",
+    amount: "",
+    description: "",
+    category: "Sales",
+    payment_method: "cash",
+    business_date: defaultBusinessDate || getLocalIsoDate(),
+    transaction_time: getCurrentLocalTimeHHMM(),
+  };
+}
+
+export default function TransactionModal(props) {
+  if (!props.open) return null;
+  return <TransactionModalBody {...props} />;
+}
+
+function TransactionModalBody({
   open,
   initialTransaction = null,
   unresolvedAttempt = null,
@@ -34,21 +119,32 @@ export default function TransactionModal({
 }) {
   const { user, refreshUser } = useAuth();
   const isEditing = Boolean(initialTransaction);
+  const initialOwnedAttempt =
+    !initialTransaction &&
+    unresolvedAttempt &&
+    isAttemptOwnedByCurrentUser({
+      attemptOwnerId: unresolvedAttempt.ownerUserId,
+      currentOwnerId: user?.id ?? null,
+    })
+      ? unresolvedAttempt
+      : null;
 
-  const [form, setForm] = useState({
-    type: "income",
-    amount: "",
-    description: "",
-    category: "Sales",
-    payment_method: "cash",
-    business_date: defaultBusinessDate || getLocalIsoDate(),
-    transaction_time: getCurrentLocalTimeHHMM(),
-  });
+  const [form, setForm] = useState(() =>
+    buildInitialForm(initialTransaction, initialOwnedAttempt, defaultBusinessDate)
+  );
   const [errors, setErrors] = useState({});
-  const [serverError, setServerError] = useState("");
+  const [serverError, setServerError] = useState(() =>
+    initialOwnedAttempt
+      ? initialOwnedAttempt.message ||
+        "We couldn't confirm whether this transaction was saved. Retry safely or check your transactions."
+      : ""
+  );
   const [saving, setSaving] = useState(false);
-  const [pendingAttempt, setPendingAttempt] = useState(null);
-  const [outcomeState, setOutcomeState] = useState(null);
+  const [pendingAttempt, setPendingAttempt] = useState(() => initialOwnedAttempt);
+  const [outcomeState, setOutcomeState] = useState(() =>
+    initialOwnedAttempt ? "uncertain" : null
+  );
+  const [reclassifyConfirmPending, setReclassifyConfirmPending] = useState(false);
   const containerRef = useRef(null);
   const amountInputRef = useRef(null);
   const mountedRef = useRef(true);
@@ -58,6 +154,7 @@ export default function TransactionModal({
 
   const isUncertain = !isEditing && outcomeState === "uncertain" && Boolean(pendingAttempt);
   const fieldsDisabled = saving || isUncertain;
+  const isMovementMode = form.entryMode === "cash_movement";
 
   useModalAccessibility({
     isOpen: Boolean(open),
@@ -79,6 +176,7 @@ export default function TransactionModal({
     setPendingAttempt(null);
     setOutcomeState(null);
     setServerError("");
+    setReclassifyConfirmPending(false);
     submitInFlightRef.current = false;
     setSaving(false);
   }, [user?.id]);
@@ -96,6 +194,7 @@ export default function TransactionModal({
   useEffect(() => {
     if (!open) return;
     setErrors({});
+    setReclassifyConfirmPending(false);
     submitInFlightRef.current = false;
     setSaving(false);
 
@@ -107,15 +206,7 @@ export default function TransactionModal({
         currentOwnerId: activeUserIdRef.current,
       })
     ) {
-      setForm({
-        type: unresolvedAttempt.snapshot.type,
-        amount: unresolvedAttempt.snapshot.amount,
-        description: unresolvedAttempt.snapshot.description,
-        category: unresolvedAttempt.snapshot.category || "Sales",
-        payment_method: unresolvedAttempt.snapshot.payment_method,
-        business_date: unresolvedAttempt.snapshot.business_date,
-        transaction_time: (unresolvedAttempt.snapshot.transaction_time || "09:00").slice(0, 5),
-      });
+      setForm(buildInitialForm(null, unresolvedAttempt, defaultBusinessDate));
       setPendingAttempt(unresolvedAttempt);
       setOutcomeState("uncertain");
       setServerError(
@@ -128,47 +219,64 @@ export default function TransactionModal({
     setServerError("");
     setPendingAttempt(null);
     setOutcomeState(null);
-
-    if (initialTransaction) {
-      setForm({
-        type: initialTransaction.type,
-        amount: initialTransaction.amount,
-        description: initialTransaction.description,
-        category: initialTransaction.category || "Sales",
-        payment_method: initialTransaction.payment_method,
-        business_date: initialTransaction.business_date,
-        transaction_time: (initialTransaction.transaction_time || "09:00").slice(0, 5),
-      });
-    } else {
-      setForm({
-        type: "income",
-        amount: "",
-        description: "",
-        category: "Sales",
-        payment_method: "cash",
-        business_date: defaultBusinessDate || getLocalIsoDate(),
-        transaction_time: getCurrentLocalTimeHHMM(),
-      });
-    }
+    setForm(buildInitialForm(initialTransaction, null, defaultBusinessDate));
   }, [open, initialTransaction, unresolvedAttempt, defaultBusinessDate]);
 
   if (!open) return null;
 
-  function handleTypeChange(nextType) {
+  function handlePrimaryModeChange(nextMode) {
     if (fieldsDisabled) return;
+    setReclassifyConfirmPending(false);
+    setErrors((prev) => ({ ...prev, movementKind: "" }));
     setForm((prev) => {
+      if (nextMode === "cash_movement") {
+        return {
+          ...prev,
+          entryMode: "cash_movement",
+          movementKind: prev.entryMode === "cash_movement" ? prev.movementKind : "",
+        };
+      }
       const autoCategory =
-        !isEditing && prev.type !== nextType
-          ? nextType === "income"
+        !isEditing && prev.entryMode !== nextMode
+          ? nextMode === "income"
             ? "Sales"
             : "Supplies"
           : prev.category;
-      return { ...prev, type: nextType, category: autoCategory };
+      const cleanedDesc =
+        !isEditing && prev.entryMode === "cash_movement" && prev.movementKind
+          ? resolveNextMovementDescription(prev.description, prev.movementKind) === prev.description &&
+            ["Bank deposit", "Bank withdrawal", "Personal withdrawal", "Owner contribution"].includes(
+              prev.description.trim()
+            )
+            ? ""
+            : prev.description
+          : prev.description;
+      return {
+        ...prev,
+        entryMode: nextMode,
+        category: autoCategory,
+        description: cleanedDesc,
+      };
     });
+  }
+
+  function handleSelectMovementKind(nextKind) {
+    if (fieldsDisabled) return;
+    setReclassifyConfirmPending(false);
+    setErrors((prev) => ({ ...prev, movementKind: "", description: "" }));
+    setForm((prev) => ({
+      ...prev,
+      entryMode: "cash_movement",
+      movementKind: nextKind,
+      description: resolveNextMovementDescription(prev.description, nextKind),
+    }));
   }
 
   function validate() {
     const nextErrors = {};
+    if (form.entryMode === "cash_movement" && !form.movementKind) {
+      nextErrors.movementKind = "Please choose a cash movement action.";
+    }
     const trimmedAmount = form.amount.trim();
     if (!AMOUNT_REGEX.test(trimmedAmount) || ZERO_AMOUNT_REGEX.test(trimmedAmount)) {
       nextErrors.amount = "Enter a valid positive amount (up to 2 decimal places).";
@@ -193,19 +301,18 @@ export default function TransactionModal({
 
     if (isEditing) {
       if (!validate()) return;
+      const boundary = detectScopeBoundaryChange(initialTransaction, form.entryMode);
+      if (boundary.changed && !reclassifyConfirmPending) {
+        setReclassifyConfirmPending(true);
+        return;
+      }
+
       const requestOwnerId = activeUserIdRef.current;
+      const payload = buildClassificationPayload(form);
       submitInFlightRef.current = true;
       setSaving(true);
       try {
-        await onSave({
-          type: form.type,
-          amount: form.amount.trim(),
-          description: form.description.trim(),
-          category: form.category,
-          payment_method: form.payment_method,
-          business_date: form.business_date,
-          transaction_time: form.transaction_time,
-        });
+        await onSave(payload);
         if (
           !mountedRef.current ||
           !isAttemptOwnedByCurrentUser({
@@ -247,17 +354,10 @@ export default function TransactionModal({
         );
         return;
       }
+      const builtPayload = buildClassificationPayload(form);
       attempt = {
         idempotencyKey,
-        snapshot: createImmutableTransactionSnapshot({
-          type: form.type,
-          amount: form.amount.trim(),
-          description: form.description.trim(),
-          category: form.category,
-          payment_method: form.payment_method,
-          business_date: form.business_date,
-          transaction_time: form.transaction_time,
-        }),
+        snapshot: createImmutableTransactionSnapshot(builtPayload),
         ownerUserId: activeUserIdRef.current,
       };
       setPendingAttempt(attempt);
@@ -331,17 +431,30 @@ export default function TransactionModal({
   }
 
   function getDrawerHint() {
+    if (isMovementMode) {
+      const selected = CASH_MOVEMENT_OPTIONS.find((item) => item.entryKind === form.movementKind);
+      if (!selected) {
+        return "Cash movements affect physical drawer cash only (bookkeeping record; does not initiate an online bank transfer).";
+      }
+      return selected.drawerImpact === "in"
+        ? "Cash only — increases physical cash in your drawer. Excluded from earned income (bookkeeping record only)."
+        : "Cash only — reduces physical cash in your drawer. Excluded from operating expenses (bookkeeping record only).";
+    }
     if (form.payment_method !== "cash") {
       return "Digital payments are recorded in your ledger and do not impact physical cash in your drawer.";
     }
-    return form.type === "income"
+    return form.entryMode === "income"
       ? "Cash in your drawer should go up by this amount."
       : "Cash in your drawer should go down by this amount.";
   }
 
+  const boundaryInfo = isEditing ? detectScopeBoundaryChange(initialTransaction, form.entryMode) : null;
+  const intoDrawerOptions = CASH_MOVEMENT_OPTIONS.filter((opt) => opt.group === "in");
+  const outOfDrawerOptions = CASH_MOVEMENT_OPTIONS.filter((opt) => opt.group === "out");
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="tx-modal-title"
@@ -352,53 +465,134 @@ export default function TransactionModal({
       <div
         ref={containerRef}
         tabIndex={-1}
-        className="w-full max-w-[460px] rounded-2xl bg-white border border-slate-200 shadow-xl p-6 my-auto focus:outline-none"
+        className="w-full max-w-[500px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl p-5 sm:p-6 focus:outline-none"
       >
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between mb-4">
           <h2 id="tx-modal-title" className="text-lg font-bold text-slate-900">
-            {isEditing ? "Edit transaction" : "Add transaction"}
+            {isEditing ? "Edit entry" : "Add entry"}
           </h2>
           <button
             type="button"
             aria-label="Close modal"
             onClick={onClose}
             disabled={fieldsDisabled}
-            className="text-slate-500 hover:text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+            className="text-slate-500 hover:text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          {/* Segmented Income / Expense Toggle */}
-          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Transaction type">
+          {/* Primary 3-tab entry selector: Income | Expense | Cash movement */}
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Entry classification">
             <button
               type="button"
               disabled={fieldsDisabled}
-              aria-pressed={form.type === "income"}
-              onClick={() => handleTypeChange("income")}
-              className={`rounded-xl py-2.5 px-3 text-sm font-semibold border transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue ${
-                form.type === "income"
-                  ? "bg-brand-blue border-brand-blue text-white"
+              aria-pressed={form.entryMode === "income"}
+              onClick={() => handlePrimaryModeChange("income")}
+              className={`rounded-xl py-2.5 px-2.5 text-xs sm:text-sm font-semibold border transition-all duration-150 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue ${
+                form.entryMode === "income"
+                  ? "bg-brand-blue border-brand-blue text-white shadow-xs"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
               }`}
             >
-              Money in (Income)
+              Income
             </button>
             <button
               type="button"
               disabled={fieldsDisabled}
-              aria-pressed={form.type === "expense"}
-              onClick={() => handleTypeChange("expense")}
-              className={`rounded-xl py-2.5 px-3 text-sm font-semibold border transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue ${
-                form.type === "expense"
-                  ? "bg-brand-blue border-brand-blue text-white"
+              aria-pressed={form.entryMode === "expense"}
+              onClick={() => handlePrimaryModeChange("expense")}
+              className={`rounded-xl py-2.5 px-2.5 text-xs sm:text-sm font-semibold border transition-all duration-150 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue ${
+                form.entryMode === "expense"
+                  ? "bg-brand-blue border-brand-blue text-white shadow-xs"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
               }`}
             >
-              Money out (Expense)
+              Expense
+            </button>
+            <button
+              type="button"
+              disabled={fieldsDisabled}
+              aria-pressed={isMovementMode}
+              onClick={() => handlePrimaryModeChange("cash_movement")}
+              className={`rounded-xl py-2.5 px-2.5 text-xs sm:text-sm font-semibold border transition-all duration-150 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue ${
+                isMovementMode
+                  ? "bg-brand-navy border-brand-navy text-white shadow-xs"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              Cash movement
             </button>
           </div>
+
+          {/* Secondary Cash Movement Selector */}
+          {isMovementMode && (
+            <div className="biz-panel-reveal rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              {[
+                { title: "Money into drawer", items: intoDrawerOptions, badgeArrow: ArrowDownLeft },
+                { title: "Money out of drawer", items: outOfDrawerOptions, badgeArrow: ArrowUpRight },
+              ].map((group) => {
+                const DirIcon = group.badgeArrow;
+                return (
+                  <div key={group.title} className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 flex items-center gap-1">
+                      <DirIcon className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                      <span>{group.title}</span>
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {group.items.map((opt) => {
+                        const SelectedIcon = MOVEMENT_ICON_MAP[opt.entryKind];
+                        const isSelected = form.movementKind === opt.entryKind;
+                        return (
+                          <button
+                            key={opt.entryKind}
+                            type="button"
+                            disabled={fieldsDisabled}
+                            aria-pressed={isSelected}
+                            onClick={() => handleSelectMovementKind(opt.entryKind)}
+                            className={`text-left rounded-xl border p-2.5 transition-all duration-150 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue flex items-start gap-2.5 ${
+                              isSelected
+                                ? "bg-white border-brand-blue ring-1 ring-brand-blue shadow-xs"
+                                : "bg-white border-slate-200 hover:border-slate-300"
+                            }`}
+                          >
+                            <div
+                              className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                isSelected
+                                  ? "bg-brand-blue text-white"
+                                  : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              <SelectedIcon className="h-4 w-4" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-semibold text-slate-900">
+                                  {opt.label}
+                                </span>
+                                {isSelected && (
+                                  <Check className="h-3.5 w-3.5 text-brand-blue shrink-0" aria-hidden="true" />
+                                )}
+                              </div>
+                              <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                                {opt.helper}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+              {errors.movementKind && (
+                <p role="alert" className="text-xs text-red-600 font-medium">
+                  {errors.movementKind}
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <label htmlFor="tx-amount" className="block text-sm font-medium text-slate-800 mb-1.5">
@@ -447,7 +641,9 @@ export default function TransactionModal({
                 setForm({ ...form, description: e.target.value });
                 if (errors.description) setErrors({ ...errors, description: "" });
               }}
-              placeholder="e.g. Cash sale - Invoice #1046"
+              placeholder={
+                isMovementMode ? "e.g. CBE branch cash drop" : "e.g. Cash sale - Invoice #1046"
+              }
               className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                 errors.description
                   ? "border-red-500 focus:border-red-500"
@@ -461,43 +657,45 @@ export default function TransactionModal({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="tx-category" className="block text-sm font-medium text-slate-800 mb-1.5">
-                Category
-              </label>
-              <select
-                id="tx-category"
-                disabled={fieldsDisabled}
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20"
-              >
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {!isMovementMode && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="tx-category" className="block text-sm font-medium text-slate-800 mb-1.5">
+                  Category
+                </label>
+                <select
+                  id="tx-category"
+                  disabled={fieldsDisabled}
+                  value={form.category}
+                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20"
+                >
+                  {CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label htmlFor="tx-method" className="block text-sm font-medium text-slate-800 mb-1.5">
-                Payment method
-              </label>
-              <select
-                id="tx-method"
-                disabled={fieldsDisabled}
-                value={form.payment_method}
-                onChange={(e) => setForm({ ...form, payment_method: e.target.value })}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20"
-              >
-                <option value="cash">Cash</option>
-                <option value="card">Card</option>
-                <option value="mobile_money">Mobile Money</option>
-              </select>
+              <div>
+                <label htmlFor="tx-method" className="block text-sm font-medium text-slate-800 mb-1.5">
+                  Payment method
+                </label>
+                <select
+                  id="tx-method"
+                  disabled={fieldsDisabled}
+                  value={form.payment_method}
+                  onChange={(e) => setForm({ ...form, payment_method: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20"
+                >
+                  <option value="cash">Cash</option>
+                  <option value="card">Card</option>
+                  <option value="mobile_money">Mobile Money</option>
+                </select>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -557,9 +755,27 @@ export default function TransactionModal({
             </div>
           </div>
 
-          <div className="rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-2.5 text-xs text-brand-navy">
-            {getDrawerHint()}
+          <div className="rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-2.5 text-xs text-brand-navy flex items-start gap-2">
+            <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{getDrawerHint()}</span>
           </div>
+
+          {isEditing && reclassifyConfirmPending && boundaryInfo?.changed && (
+            <div
+              role="alert"
+              className="biz-panel-reveal rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-3 text-xs text-amber-950 space-y-1.5"
+            >
+              <p className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" aria-hidden="true" />
+                <span>Confirm classification change</span>
+              </p>
+              <p>
+                {boundaryInfo.toOperating
+                  ? "Changing this cash movement to an operating transaction will include it in Total income / Total expenses on your Dashboard and Daily closing."
+                  : "Changing this operating transaction to a cash movement will remove it from Total income / Total expenses while continuing to adjust physical cash in your drawer."}
+              </p>
+            </div>
+          )}
 
           {serverError && (
             <div
@@ -616,16 +832,22 @@ export default function TransactionModal({
               <>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={() => {
+                    if (reclassifyConfirmPending) {
+                      setReclassifyConfirmPending(false);
+                      return;
+                    }
+                    onClose?.();
+                  }}
                   disabled={saving}
                   className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
                 >
-                  Cancel
+                  {reclassifyConfirmPending ? "Back" : "Cancel"}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 px-5 py-2.5 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors inline-flex items-center gap-2"
+                  className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 px-5 py-2.5 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-all active:scale-[0.99] inline-flex items-center gap-2"
                 >
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>
@@ -634,8 +856,12 @@ export default function TransactionModal({
                         ? "Saving changes..."
                         : "Saving..."
                       : isEditing
-                        ? "Save changes"
-                        : "Save transaction"}
+                        ? reclassifyConfirmPending
+                          ? "Confirm change"
+                          : "Save changes"
+                        : isMovementMode
+                          ? "Save movement"
+                          : "Save transaction"}
                   </span>
                 </button>
               </>

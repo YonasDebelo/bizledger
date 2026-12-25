@@ -1,8 +1,20 @@
 import { useRef } from "react";
-import { Loader2, Pencil, Trash2, X } from "lucide-react";
+import { Info, Loader2, Pencil, Trash2, X } from "lucide-react";
 import { useModalAccessibility } from "../../hooks/useModalAccessibility";
 import { formatBusinessDate, formatCurrency, formatTime12h } from "../../utils/formatters";
+import {
+  getSignedAmountSpec,
+  resolveTransactionClassification,
+} from "../../utils/transactionClassification";
 import { CategoryBadge, PaymentMethodBadge, StatusBadge, TypeLabel } from "../common/Badge";
+
+function getAmountTextClass(tone) {
+  if (tone === "income") return "text-emerald-700";
+  if (tone === "expense") return "text-red-600";
+  if (tone === "movement_in") return "text-brand-navy";
+  if (tone === "movement_out") return "text-slate-900";
+  return "text-slate-700";
+}
 
 export default function TransactionDetailModal({
   transaction,
@@ -25,6 +37,9 @@ export default function TransactionDetailModal({
   });
 
   if (!isOpen) return null;
+
+  const cls = transaction ? resolveTransactionClassification(transaction) : null;
+  const amountSpec = transaction ? getSignedAmountSpec(transaction) : null;
 
   return (
     <div
@@ -66,31 +81,35 @@ export default function TransactionDetailModal({
             {error}
           </p>
         ) : (
-          transaction && (
+          transaction &&
+          amountSpec && (
             <div className="space-y-4">
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-medium text-slate-500">Amount</p>
-                  <p
-                    className={`mt-0.5 text-xl font-bold ${
-                      transaction.type === "income" ? "text-emerald-600" : "text-red-600"
-                    }`}
-                  >
-                    {formatCurrency(
-                      transaction.type === "expense"
-                        ? `-${transaction.amount}`
-                        : transaction.amount,
-                      { signed: true }
-                    )}
+                  <p className={`mt-0.5 text-xl font-bold ${getAmountTextClass(amountSpec.tone)}`}>
+                    {formatCurrency(amountSpec.signedAmountValue, { signed: !amountSpec.isUnknown })}
                   </p>
                 </div>
-                <TypeLabel type={transaction.type} asBadge />
+                <TypeLabel entry={transaction} asBadge />
               </div>
+
+              {cls?.isCashMovement && (
+                <div className="rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-2.5 text-xs text-brand-navy flex items-start gap-2">
+                  <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Physical drawer cash movement — updates expected cash in your drawer and is
+                    excluded from operating income and expenses.
+                  </span>
+                </div>
+              )}
 
               <dl className="divide-y divide-slate-100 text-sm">
                 <div className="py-2.5 flex justify-between gap-4">
-                  <dt className="text-slate-500">Description</dt>
-                  <dd className="font-medium text-slate-900 text-right">{transaction.description}</dd>
+                  <dt className="text-slate-500 shrink-0">Description</dt>
+                  <dd className="font-medium text-slate-900 text-right break-words min-w-0">
+                    {transaction.description}
+                  </dd>
                 </div>
                 <div className="py-2.5 flex justify-between items-center gap-4">
                   <dt className="text-slate-500">Category</dt>

@@ -206,6 +206,17 @@ def _build_closed_response(
             existing=closing,
         )
     )
+    cash_income = quantize_money(closing.cash_income_snapshot)
+    cash_expenses = quantize_money(closing.cash_expenses_snapshot)
+    bank_deposits = quantize_money(closing.bank_deposits_snapshot)
+    bank_withdrawals = quantize_money(closing.bank_withdrawals_snapshot)
+    owner_withdrawals = quantize_money(closing.owner_withdrawals_snapshot)
+    owner_contributions = quantize_money(closing.owner_contributions_snapshot)
+    net_cash_movements = quantize_money(
+        bank_withdrawals + owner_contributions - bank_deposits - owner_withdrawals
+    )
+    net_drawer_movement = quantize_money(cash_income - cash_expenses + net_cash_movements)
+
     return DailyClosingResponse(
         business_date=closing.business_date,
         status=ClosingStatus.CLOSED,
@@ -214,8 +225,14 @@ def _build_closed_response(
         prior_closed_counted_cash=prior_closed_counted_cash,
         opening_cash_mismatch=opening_cash_mismatch,
         opening_cash=quantize_money(closing.opening_cash),
-        cash_income=quantize_money(closing.cash_income_snapshot),
-        cash_expenses=quantize_money(closing.cash_expenses_snapshot),
+        cash_income=cash_income,
+        cash_expenses=cash_expenses,
+        bank_deposits=bank_deposits,
+        bank_withdrawals=bank_withdrawals,
+        owner_withdrawals=owner_withdrawals,
+        owner_contributions=owner_contributions,
+        net_cash_movements=net_cash_movements,
+        net_drawer_movement=net_drawer_movement,
         expected_cash=quantize_money(closing.expected_cash_snapshot),
         counted_cash=quantize_money(closing.counted_cash),
         difference=difference,
@@ -248,7 +265,7 @@ def _build_open_response(
     summary = calculate_daily_summary(db, user_id=user_id, business_date=business_date)
 
     expected_cash = (
-        quantize_money(opening_cash + summary.cash_income - summary.cash_expenses)
+        quantize_money(opening_cash + summary.net_drawer_movement)
         if opening_cash is not None
         else None
     )
@@ -285,6 +302,12 @@ def _build_open_response(
         opening_cash=opening_cash,
         cash_income=summary.cash_income,
         cash_expenses=summary.cash_expenses,
+        bank_deposits=summary.bank_deposits,
+        bank_withdrawals=summary.bank_withdrawals,
+        owner_withdrawals=summary.owner_withdrawals,
+        owner_contributions=summary.owner_contributions,
+        net_cash_movements=summary.net_cash_movements,
+        net_drawer_movement=summary.net_drawer_movement,
         expected_cash=expected_cash,
         counted_cash=counted_cash,
         difference=difference,
@@ -458,9 +481,7 @@ def close_business_day(
     )
 
     summary = calculate_daily_summary(db, user_id=user_id, business_date=business_date)
-    expected_cash = quantize_money(
-        resolved_opening + summary.cash_income - summary.cash_expenses
-    )
+    expected_cash = quantize_money(resolved_opening + summary.net_drawer_movement)
     normalized_counted = quantize_money(counted_cash)
     difference = quantize_money(normalized_counted - expected_cash)
     digital_income = quantize_money(summary.card_income + summary.mobile_money_income)
@@ -489,6 +510,10 @@ def close_business_day(
     existing.mobile_money_expenses_snapshot = summary.mobile_money_expenses
     existing.digital_income_snapshot = digital_income
     existing.digital_expenses_snapshot = digital_expenses
+    existing.bank_deposits_snapshot = summary.bank_deposits
+    existing.bank_withdrawals_snapshot = summary.bank_withdrawals
+    existing.owner_withdrawals_snapshot = summary.owner_withdrawals
+    existing.owner_contributions_snapshot = summary.owner_contributions
     existing.expected_cash_snapshot = expected_cash
     existing.difference_snapshot = difference
     existing.closed_at = now_utc
@@ -525,6 +550,10 @@ def reopen_business_day(
     existing.mobile_money_expenses_snapshot = None
     existing.digital_income_snapshot = None
     existing.digital_expenses_snapshot = None
+    existing.bank_deposits_snapshot = None
+    existing.bank_withdrawals_snapshot = None
+    existing.owner_withdrawals_snapshot = None
+    existing.owner_contributions_snapshot = None
     existing.expected_cash_snapshot = None
     existing.difference_snapshot = None
     existing.closed_at = None

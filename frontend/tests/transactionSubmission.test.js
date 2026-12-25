@@ -10,6 +10,7 @@ import {
   createImmutableTransactionSnapshot,
   executeSessionPinnedCreation,
   generateIdempotencyKey,
+  getAttemptClassificationLabel,
   isAttemptOwnedByCurrentUser,
   isValidCreatedTransactionResponse,
   isValidUuidV4,
@@ -53,7 +54,7 @@ describe("transactionSubmission helpers", () => {
     }
   });
 
-  it("creates frozen immutable payload snapshots preserving exact decimals, date, and time", () => {
+  it("creates frozen immutable payload snapshots preserving entry_kind, exact decimals, date, and time", () => {
     const source = {
       type: "income",
       amount: "5000.00",
@@ -65,7 +66,7 @@ describe("transactionSubmission helpers", () => {
     };
     const snapshot = createImmutableTransactionSnapshot(source);
     assert.equal(Object.isFrozen(snapshot), true);
-    assert.deepEqual(snapshot, source);
+    assert.deepEqual(snapshot, { entry_kind: "operating", ...source });
 
     // Mutating original object does not affect frozen snapshot
     source.amount = "9999.99";
@@ -73,9 +74,24 @@ describe("transactionSubmission helpers", () => {
     assert.equal(snapshot.amount, "5000.00");
     assert.equal(snapshot.business_date, "2026-04-01");
     assert.equal(snapshot.transaction_time, "09:15:30");
+
+    const movementSource = {
+      entry_kind: "bank_deposit",
+      type: "cash_out",
+      amount: "1500.50",
+      description: "Bank deposit",
+      category: "Cash movement",
+      payment_method: "cash",
+      business_date: "2026-04-01",
+      transaction_time: "16:45:00",
+    };
+    const movementSnapshot = createImmutableTransactionSnapshot(movementSource);
+    assert.equal(Object.isFrozen(movementSnapshot), true);
+    assert.deepEqual(movementSnapshot, movementSource);
+    assert.equal(getAttemptClassificationLabel(movementSnapshot), "Bank deposit");
   });
 
-  it("validates created transaction payloads cleanly", () => {
+  it("validates created transaction payloads cleanly including cash movements", () => {
     assert.equal(
       isValidCreatedTransactionResponse({
         id: 12,
@@ -85,6 +101,28 @@ describe("transactionSubmission helpers", () => {
         business_date: "2026-04-01",
       }),
       true
+    );
+    assert.equal(
+      isValidCreatedTransactionResponse({
+        id: 13,
+        entry_kind: "owner_withdrawal",
+        type: "cash_out",
+        amount: "1000.00",
+        payment_method: "cash",
+        business_date: "2026-04-01",
+      }),
+      true
+    );
+    assert.equal(
+      isValidCreatedTransactionResponse({
+        id: 14,
+        entry_kind: "bank_deposit",
+        type: "income",
+        amount: "1000.00",
+        payment_method: "cash",
+        business_date: "2026-04-01",
+      }),
+      false
     );
     assert.equal(isValidCreatedTransactionResponse(null), false);
     assert.equal(isValidCreatedTransactionResponse({ ok: true }), false);

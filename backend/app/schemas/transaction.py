@@ -2,25 +2,39 @@ from datetime import date, datetime, time
 from decimal import Decimal
 import math
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
-from app.models.transaction import PaymentMethod, TransactionStatus, TransactionType
+from app.models.transaction import (
+    EntryKind,
+    PaymentMethod,
+    TransactionStatus,
+    TransactionType,
+    resolve_classification_fields,
+)
 
 
 class TransactionBase(BaseModel):
     """Shared validated fields for creating or updating a ledger transaction."""
 
-    type: TransactionType
     description: str = Field(..., min_length=1, max_length=255)
-    category: str = Field(default="Sales", min_length=1, max_length=80)
+    category: str | None = Field(default=None, max_length=80)
     amount: Decimal = Field(..., gt=Decimal("0"), max_digits=12, decimal_places=2)
-    payment_method: PaymentMethod
     business_date: date
     transaction_time: time
 
-    @field_validator("description", "category")
+    @field_validator("description")
     @classmethod
-    def strip_non_empty(cls, value: str) -> str:
+    def strip_description(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be blank")
+        return cleaned
+
+    @field_validator("category")
+    @classmethod
+    def strip_optional_category(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("Field cannot be blank")
@@ -42,11 +56,51 @@ class TransactionBase(BaseModel):
 
 
 class TransactionCreate(TransactionBase):
-    """Payload for creating a transaction."""
+    """Payload for creating an operating transaction or physical cash movement."""
+
+    entry_kind: EntryKind = EntryKind.OPERATING
+    type: TransactionType | None = None
+    payment_method: PaymentMethod | None = None
+
+    @model_validator(mode="after")
+    def validate_and_normalize_classification(self) -> "TransactionCreate":
+        resolved_type, resolved_method, resolved_category = resolve_classification_fields(
+            entry_kind=self.entry_kind,
+            tx_type=self.type,
+            payment_method=self.payment_method,
+            category=self.category,
+        )
+        self.type = resolved_type
+        self.payment_method = resolved_method
+        self.category = resolved_category
+        return self
 
 
 class TransactionUpdate(TransactionBase):
-    """Payload for updating an existing transaction."""
+    """
+    Payload for updating an existing ledger entry.
+
+    entry_kind may be omitted by legacy operating-transaction callers (preserving the stored
+    entry_kind), or explicitly provided to keep or intentionally reclassify an entry.
+    """
+
+    entry_kind: EntryKind | None = None
+    type: TransactionType | None = None
+    payment_method: PaymentMethod | None = None
+
+    @model_validator(mode="after")
+    def validate_explicit_classification_if_present(self) -> "TransactionUpdate":
+        if self.entry_kind is not None:
+            resolved_type, resolved_method, resolved_category = resolve_classification_fields(
+                entry_kind=self.entry_kind,
+                tx_type=self.type,
+                payment_method=self.payment_method,
+                category=self.category,
+            )
+            self.type = resolved_type
+            self.payment_method = resolved_method
+            self.category = resolved_category
+        return self
 
 
 class TransactionResponse(BaseModel):
@@ -55,6 +109,7 @@ class TransactionResponse(BaseModel):
     id: int
     business_date: date
     transaction_time: time
+    entry_kind: EntryKind
     type: TransactionType
     amount: Decimal
     description: str

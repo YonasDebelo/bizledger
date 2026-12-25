@@ -105,6 +105,45 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
               − {formatCurrency(closing.cash_expenses)}
             </dd>
           </div>
+          {(() => {
+            const isNonZero = (val) =>
+              val !== undefined &&
+              val !== null &&
+              !/^0+(?:\.0+)?$/.test(String(val).trim());
+            const bw = closing.bank_withdrawals ?? "0.00";
+            const oc = closing.owner_contributions ?? "0.00";
+            const bd = closing.bank_deposits ?? "0.00";
+            const ow = closing.owner_withdrawals ?? "0.00";
+            if (![bw, oc, bd, ow].some(isNonZero)) return null;
+            return (
+              <>
+                {isNonZero(bw) && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600">Bank withdrawals</dt>
+                    <dd className="font-medium text-teal-700">+ {formatCurrency(bw)}</dd>
+                  </div>
+                )}
+                {isNonZero(oc) && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600">Owner contributions</dt>
+                    <dd className="font-medium text-teal-700">+ {formatCurrency(oc)}</dd>
+                  </div>
+                )}
+                {isNonZero(bd) && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600">Bank deposits</dt>
+                    <dd className="font-medium text-amber-800">− {formatCurrency(bd)}</dd>
+                  </div>
+                )}
+                {isNonZero(ow) && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600">Personal withdrawals</dt>
+                    <dd className="font-medium text-amber-800">− {formatCurrency(ow)}</dd>
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
             <dt className="font-semibold text-slate-900">Expected cash</dt>

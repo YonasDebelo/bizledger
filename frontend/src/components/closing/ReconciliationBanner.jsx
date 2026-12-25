@@ -5,6 +5,7 @@ import {
   getOpeningCashMismatchAdvisory,
 } from "../../utils/closingDisplay";
 import { formatBusinessDate, formatCurrency } from "../../utils/formatters";
+import { computeNetCashMovementsPreview } from "../../utils/reconciliationPreview";
 
 function StatusBadge({ closing }) {
   if (closing.status === "closed") {
@@ -55,6 +56,17 @@ export default function ReconciliationBanner({ closing }) {
   const provenanceLabel = getOpeningBalanceProvenanceLabel(closing);
   const mismatchAdvisory = getOpeningCashMismatchAdvisory(closing);
 
+  const isNonZero = (val) =>
+    val !== undefined && val !== null && !/^0+(?:\.0+)?$/.test(String(val).trim());
+  const bw = closing.bank_withdrawals ?? "0.00";
+  const oc = closing.owner_contributions ?? "0.00";
+  const bd = closing.bank_deposits ?? "0.00";
+  const ow = closing.owner_withdrawals ?? "0.00";
+  const hasCashMovements = [bw, oc, bd, ow].some(isNonZero);
+  const netCashMovements = computeNetCashMovementsPreview(closing) ?? "0.00";
+  const isNegativeExpected =
+    hasOpening && closing.expected_cash !== null && String(closing.expected_cash).startsWith("-");
+
   return (
     <section className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -97,7 +109,11 @@ export default function ReconciliationBanner({ closing }) {
           <span className="text-slate-400 font-semibold mt-5">=</span>
           <div>
             <p className="text-xs text-slate-500">Expected cash</p>
-            <p className="mt-1 text-base font-bold text-slate-900">
+            <p
+              className={`mt-1 text-base font-bold ${
+                isNegativeExpected ? "text-amber-700" : "text-slate-900"
+              }`}
+            >
               {hasOpening ? formatCurrency(closing.expected_cash) : "—"}
             </p>
           </div>
@@ -150,25 +166,107 @@ export default function ReconciliationBanner({ closing }) {
         </div>
       </div>
 
+      {/* Desktop non-operating cash movement breakdown when present */}
+      {hasCashMovements && (
+        <div className="hidden lg:flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
+            <span className="font-semibold text-slate-700">Cash movements:</span>
+            {isNonZero(bw) && (
+              <span>
+                Bank withdrawals{" "}
+                <strong className="text-teal-700">+ {formatCurrency(bw)}</strong>
+              </span>
+            )}
+            {isNonZero(oc) && (
+              <span>
+                Owner contributions{" "}
+                <strong className="text-teal-700">+ {formatCurrency(oc)}</strong>
+              </span>
+            )}
+            {isNonZero(bd) && (
+              <span>
+                Bank deposits <strong className="text-amber-800">− {formatCurrency(bd)}</strong>
+              </span>
+            )}
+            {isNonZero(ow) && (
+              <span>
+                Personal withdrawals{" "}
+                <strong className="text-amber-800">− {formatCurrency(ow)}</strong>
+              </span>
+            )}
+          </div>
+          <span className="font-semibold text-slate-800">
+            Net movements:{" "}
+            {netCashMovements.startsWith("-")
+              ? `− ${formatCurrency(netCashMovements.slice(1))}`
+              : `+ ${formatCurrency(netCashMovements)}`}
+          </span>
+        </div>
+      )}
+
       {/* Mobile / Tablet stacked key-value card matching Page 11 */}
       <div className="lg:hidden rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-2.5 text-sm">
-        <div className="flex justify-between">
+        <div className="flex items-baseline justify-between gap-3">
           <span className="text-slate-600">Opening cash</span>
-          <span className="font-semibold text-slate-900">
+          <span className="font-semibold text-slate-900 whitespace-nowrap">
             {hasOpening ? formatCurrency(closing.opening_cash) : "Not set"}
           </span>
         </div>
-        <div className="flex justify-between">
+        <div className="flex items-baseline justify-between gap-3">
           <span className="text-slate-600">Cash income (Cash only)</span>
-          <span className="font-semibold text-emerald-600">{formatCurrency(closing.cash_income)}</span>
+          <span className="font-semibold text-emerald-600 whitespace-nowrap">
+            {formatCurrency(closing.cash_income)}
+          </span>
         </div>
-        <div className="flex justify-between">
+        <div className="flex items-baseline justify-between gap-3">
           <span className="text-slate-600">Cash expenses (Cash only)</span>
-          <span className="font-semibold text-red-600">{formatCurrency(closing.cash_expenses)}</span>
+          <span className="font-semibold text-red-600 whitespace-nowrap">
+            {formatCurrency(closing.cash_expenses)}
+          </span>
         </div>
-        <div className="flex justify-between pt-2 border-t border-slate-200">
+        {hasCashMovements && (
+          <>
+            {isNonZero(bw) && (
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-slate-600">Bank withdrawals</span>
+                <span className="font-semibold text-teal-700 whitespace-nowrap">
+                  + {formatCurrency(bw)}
+                </span>
+              </div>
+            )}
+            {isNonZero(oc) && (
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-slate-600">Owner contributions</span>
+                <span className="font-semibold text-teal-700 whitespace-nowrap">
+                  + {formatCurrency(oc)}
+                </span>
+              </div>
+            )}
+            {isNonZero(bd) && (
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-slate-600">Bank deposits</span>
+                <span className="font-semibold text-amber-800 whitespace-nowrap">
+                  − {formatCurrency(bd)}
+                </span>
+              </div>
+            )}
+            {isNonZero(ow) && (
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-slate-600">Personal withdrawals</span>
+                <span className="font-semibold text-amber-800 whitespace-nowrap">
+                  − {formatCurrency(ow)}
+                </span>
+              </div>
+            )}
+          </>
+        )}
+        <div className="flex items-baseline justify-between gap-3 pt-2 border-t border-slate-200">
           <span className="font-semibold text-slate-900">Expected cash</span>
-          <span className="font-bold text-slate-900">
+          <span
+            className={`font-bold whitespace-nowrap ${
+              isNegativeExpected ? "text-amber-700" : "text-slate-900"
+            }`}
+          >
             {hasOpening ? formatCurrency(closing.expected_cash) : "—"}
           </span>
         </div>
@@ -189,6 +287,20 @@ export default function ReconciliationBanner({ closing }) {
           </span>
         </div>
       </div>
+
+      {/* Negative expected cash contextual guidance */}
+      {isNegativeExpected && (
+        <div
+          role="note"
+          className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2"
+        >
+          <Info className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            Expected drawer cash is negative based on your opening cash and recorded cash movements.
+            Review your opening cash and cash movement entries before closing.
+          </span>
+        </div>
+      )}
 
       {/* Non-blocking Historical Opening-Balance Advisory */}
       {mismatchAdvisory && (

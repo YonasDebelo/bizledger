@@ -69,6 +69,14 @@ class DailyClosing(Base):
     )
     digital_income_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     digital_expenses_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    bank_deposits_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    bank_withdrawals_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    owner_withdrawals_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 2), nullable=True
+    )
+    owner_contributions_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 2), nullable=True
+    )
     expected_cash_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     difference_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -83,6 +83,12 @@ class DailyClosingResponse(BaseModel):
     opening_cash: Decimal | None
     cash_income: Decimal
     cash_expenses: Decimal
+    bank_deposits: Decimal
+    bank_withdrawals: Decimal
+    owner_withdrawals: Decimal
+    owner_contributions: Decimal
+    net_cash_movements: Decimal
+    net_drawer_movement: Decimal
     expected_cash: Decimal | None
     counted_cash: Decimal | None
     difference: Decimal | None
@@ -101,6 +107,12 @@ class DailyClosingResponse(BaseModel):
         "prior_closed_counted_cash",
         "cash_income",
         "cash_expenses",
+        "bank_deposits",
+        "bank_withdrawals",
+        "owner_withdrawals",
+        "owner_contributions",
+        "net_cash_movements",
+        "net_drawer_movement",
         "expected_cash",
         "counted_cash",
         "difference",

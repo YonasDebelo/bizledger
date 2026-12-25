@@ -4,6 +4,7 @@ import {
   computeClosingPreview,
   computeDifferencePreview,
   computeExpectedCashPreview,
+  computeNetCashMovementsPreview,
 } from "../src/utils/reconciliationPreview.js";
 
 function makeOpenClosing(overrides = {}) {
@@ -247,6 +248,148 @@ describe("computeClosingPreview", () => {
         countedInput: "9999.00",
       }),
       { expectedCash: "1420.00", difference: "-20.00", differenceStatus: "shortfall" }
+    );
+  });
+
+  it("matches exact acceptance scenarios A through D with physical cash movements", () => {
+    // Scenario A: Opening 1000 + cash sales 10000 - cash expenses 2000 - bank deposit 5000 - owner withdrawal 1000 = 3000
+    const scenarioA = makeOpenClosing({
+      opening_cash: "1000.00",
+      cash_income: "10000.00",
+      cash_expenses: "2000.00",
+      bank_deposits: "5000.00",
+      owner_withdrawals: "1000.00",
+      bank_withdrawals: "0.00",
+      owner_contributions: "0.00",
+      net_cash_movements: "-6000.00",
+    });
+    assert.equal(computeNetCashMovementsPreview(scenarioA), "-6000.00");
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: scenarioA,
+        editingOpening: false,
+        openingInput: "1000.00",
+        countedInput: "3000.00",
+      }),
+      { expectedCash: "3000.00", difference: "0.00", differenceStatus: "balanced" }
+    );
+
+    // Scenario B: Opening 500 + contribution 2000 + bank withdrawal 1000 - cash expense 500 (mobile money excluded) = 3000
+    const scenarioB = makeOpenClosing({
+      opening_cash: "500.00",
+      cash_income: "0.00",
+      cash_expenses: "500.00",
+      mobile_money_income: "3000.00",
+      bank_withdrawals: "1000.00",
+      owner_contributions: "2000.00",
+      bank_deposits: "0.00",
+      owner_withdrawals: "0.00",
+      net_cash_movements: "3000.00",
+    });
+    assert.equal(computeNetCashMovementsPreview(scenarioB), "3000.00");
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: scenarioB,
+        editingOpening: false,
+        openingInput: "500.00",
+        countedInput: "3000.00",
+      }),
+      { expectedCash: "3000.00", difference: "0.00", differenceStatus: "balanced" }
+    );
+
+    // Scenario C: Offsetting movements (bank deposit 500 + owner contribution 500 -> net 0.00, expected 1000.00)
+    const scenarioC = makeOpenClosing({
+      opening_cash: "1000.00",
+      cash_income: "0.00",
+      cash_expenses: "0.00",
+      bank_deposits: "500.00",
+      owner_contributions: "500.00",
+      bank_withdrawals: "0.00",
+      owner_withdrawals: "0.00",
+      net_cash_movements: "0.00",
+    });
+    assert.equal(computeNetCashMovementsPreview(scenarioC), "0.00");
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: scenarioC,
+        editingOpening: false,
+        openingInput: "1000.00",
+        countedInput: "1000.00",
+      }),
+      { expectedCash: "1000.00", difference: "0.00", differenceStatus: "balanced" }
+    );
+
+    // Scenario D (original acceptance criteria): Opening 100 - Personal withdrawal 150 = -50.00; Counted 0.00 -> +50.00 overage
+    const scenarioDOriginal = makeOpenClosing({
+      opening_cash: "100.00",
+      cash_income: "0.00",
+      cash_expenses: "0.00",
+      bank_deposits: "0.00",
+      owner_withdrawals: "150.00",
+      bank_withdrawals: "0.00",
+      owner_contributions: "0.00",
+      net_cash_movements: "-150.00",
+    });
+    assert.equal(computeNetCashMovementsPreview(scenarioDOriginal), "-150.00");
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: scenarioDOriginal,
+        editingOpening: false,
+        openingInput: "100.00",
+        countedInput: "0.00",
+      }),
+      { expectedCash: "-50.00", difference: "50.00", differenceStatus: "overage" }
+    );
+
+    // Additional negative expected cash case: Opening 1000 + 500 - 200 - 1500 = -200.00
+    const scenarioD = makeOpenClosing({
+      opening_cash: "1000.00",
+      cash_income: "500.00",
+      cash_expenses: "200.00",
+      bank_deposits: "1500.00",
+      owner_withdrawals: "0.00",
+      bank_withdrawals: "0.00",
+      owner_contributions: "0.00",
+      net_cash_movements: "-1500.00",
+    });
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: scenarioD,
+        editingOpening: false,
+        openingInput: "1000.00",
+        countedInput: "0.00",
+      }),
+      { expectedCash: "-200.00", difference: "200.00", differenceStatus: "overage" }
+    );
+  });
+
+  it("updates expected cash live when editing opening cash alongside movements and never double-counts", () => {
+    const closingWithStaleAggregate = makeOpenClosing({
+      opening_cash: "1000.00",
+      cash_income: "500.00",
+      cash_expenses: "100.00",
+      bank_withdrawals: "250.00",
+      bank_deposits: "50.00",
+      // Even if a caller passes a mismatched net_cash_movements alongside individual totals,
+      // individual components remain authoritative and are never double-counted.
+      net_cash_movements: "99999.00",
+    });
+
+    assert.equal(computeNetCashMovementsPreview(closingWithStaleAggregate), "200.00");
+    assert.deepEqual(
+      computeClosingPreview({
+        isClosed: false,
+        closing: closingWithStaleAggregate,
+        editingOpening: true,
+        openingInput: "1020",
+        countedInput: "1620.00",
+      }),
+      { expectedCash: "1620.00", difference: "0.00", differenceStatus: "balanced" }
     );
   });
 });

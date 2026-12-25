@@ -748,20 +748,90 @@ export default function DailyClosingPage() {
                     − {formatCurrency(activeClosing.cash_expenses)}
                   </span>
                 </div>
+                {(() => {
+                  const isNonZero = (val) =>
+                    val !== undefined &&
+                    val !== null &&
+                    !/^0+(?:\.0+)?$/.test(String(val).trim());
+                  const bw = activeClosing.bank_withdrawals ?? "0.00";
+                  const oc = activeClosing.owner_contributions ?? "0.00";
+                  const bd = activeClosing.bank_deposits ?? "0.00";
+                  const ow = activeClosing.owner_withdrawals ?? "0.00";
+                  if (![bw, oc, bd, ow].some(isNonZero)) return null;
+                  return (
+                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                      {isNonZero(bw) && (
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-slate-600">Bank withdrawals</span>
+                          <span className="font-semibold text-teal-700">+ {formatCurrency(bw)}</span>
+                        </div>
+                      )}
+                      {isNonZero(oc) && (
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-slate-600">Owner contributions</span>
+                          <span className="font-semibold text-teal-700">+ {formatCurrency(oc)}</span>
+                        </div>
+                      )}
+                      {isNonZero(bd) && (
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-slate-600">Bank deposits</span>
+                          <span className="font-semibold text-amber-800">− {formatCurrency(bd)}</span>
+                        </div>
+                      )}
+                      {isNonZero(ow) && (
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-slate-600">Personal withdrawals</span>
+                          <span className="font-semibold text-amber-800">− {formatCurrency(ow)}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Expected Cash (A) */}
-              <div className="pt-4 border-t border-slate-200 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-base font-bold text-slate-900">Expected cash (A)</span>
-                  <span className="text-xl font-bold text-brand-blue">
-                    {displayedExpectedCash !== null ? formatCurrency(displayedExpectedCash) : "—"}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-600">
-                  A = Opening cash + Cash income − Cash expenses
-                </p>
-              </div>
+              {(() => {
+                const hasMovements = [
+                  activeClosing.bank_withdrawals,
+                  activeClosing.owner_contributions,
+                  activeClosing.bank_deposits,
+                  activeClosing.owner_withdrawals,
+                ].some(
+                  (val) =>
+                    val !== undefined &&
+                    val !== null &&
+                    !/^0+(?:\.0+)?$/.test(String(val).trim())
+                );
+                const isNegativeExpected =
+                  displayedExpectedCash !== null && String(displayedExpectedCash).startsWith("-");
+                return (
+                  <div className="pt-4 border-t border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-base font-bold text-slate-900">Expected cash (A)</span>
+                      <span
+                        className={`text-xl font-bold ${
+                          isNegativeExpected ? "text-amber-700" : "text-brand-blue"
+                        }`}
+                      >
+                        {displayedExpectedCash !== null
+                          ? formatCurrency(displayedExpectedCash)
+                          : "—"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      {hasMovements
+                        ? "A = Opening cash + Cash income − Cash expenses + Bank withdrawals + Owner contributions − Bank deposits − Personal withdrawals"
+                        : "A = Opening cash + Cash income − Cash expenses"}
+                    </p>
+                    {isNegativeExpected && (
+                      <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                        Expected drawer cash is negative based on your opening cash and recorded cash
+                        movements. Review your opening cash and cash movement entries before closing.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Counted Cash (B) & Confirm Closing Form */}
               <form onSubmit={handleConfirmClose} noValidate className="pt-4 border-t border-slate-200 space-y-4">

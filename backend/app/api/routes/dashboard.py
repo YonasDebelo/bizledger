@@ -42,6 +42,12 @@ def get_dashboard(
         card_expenses=summary.card_expenses,
         mobile_money_income=summary.mobile_money_income,
         mobile_money_expenses=summary.mobile_money_expenses,
+        bank_deposits=summary.bank_deposits,
+        bank_withdrawals=summary.bank_withdrawals,
+        owner_withdrawals=summary.owner_withdrawals,
+        owner_contributions=summary.owner_contributions,
+        net_cash_movements=summary.net_cash_movements,
+        net_drawer_movement=summary.net_drawer_movement,
         transaction_count=summary.transaction_count,
         recent_transactions=[TransactionResponse.model_validate(tx) for tx in recent],
     )

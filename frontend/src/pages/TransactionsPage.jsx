@@ -15,9 +15,11 @@ import TransactionModal from "../components/transactions/TransactionModal";
 import TransactionTable from "../components/transactions/TransactionTable";
 import { useAuth } from "../context/AuthContext";
 import { useBusinessDate } from "../context/DateContext";
+import { CASH_MOVEMENT_OPTIONS } from "../utils/transactionClassification";
 import { formatBusinessDate, formatCurrency } from "../utils/formatters";
 import {
   executeSessionPinnedCreation,
+  getAttemptClassificationLabel,
   isAttemptOwnedByCurrentUser,
 } from "../utils/transactionSubmission";
 
@@ -34,6 +36,8 @@ export default function TransactionsPage() {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [entryScope, setEntryScope] = useState("all");
+  const [entryKind, setEntryKind] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
@@ -118,6 +122,8 @@ export default function TransactionsPage() {
           page_size: pageSize,
         };
         if (debouncedSearch) params.search = debouncedSearch;
+        if (entryScope !== "all") params.entry_scope = entryScope;
+        if (entryKind !== "all") params.entry_kind = entryKind;
         if (typeFilter !== "all") params.type = typeFilter;
         if (paymentFilter === "digital") {
           params.digital_only = true;
@@ -162,7 +168,7 @@ export default function TransactionsPage() {
         }
       }
     },
-    [businessDate, debouncedSearch, typeFilter, paymentFilter, page, pageSize]
+    [businessDate, debouncedSearch, typeFilter, entryScope, entryKind, paymentFilter, page, pageSize]
   );
 
   useEffect(() => {
@@ -173,6 +179,8 @@ export default function TransactionsPage() {
     setSearchInput("");
     setDebouncedSearch("");
     setTypeFilter("all");
+    setEntryScope("all");
+    setEntryKind("all");
     setPaymentFilter("all");
     setPage(1);
   }
@@ -181,19 +189,70 @@ export default function TransactionsPage() {
     setPage(1);
     if (chip === "all") {
       setTypeFilter("all");
+      setEntryScope("all");
+      setEntryKind("all");
       setPaymentFilter("all");
+      return;
+    }
+    if (chip === "cash_movement") {
+      const enabling = entryScope !== "cash_movement";
+      setEntryKind("all");
+      setEntryScope(enabling ? "cash_movement" : "all");
+      if (enabling) {
+        setTypeFilter("all");
+        setPaymentFilter((prev) => (prev === "cash" || prev === "all" ? prev : "all"));
+      }
       return;
     }
     if (chip === "cash") {
       setPaymentFilter((prev) => (prev === "cash" ? "all" : "cash"));
       return;
     }
-    setTypeFilter((prev) => (prev === chip ? "all" : chip));
+    setTypeFilter((prev) => {
+      const next = prev === chip ? "all" : chip;
+      if (next !== "all" && (entryScope === "cash_movement" || entryKind !== "all")) {
+        setEntryScope("all");
+        setEntryKind("all");
+      }
+      return next;
+    });
   }
 
   function handleDigitalDropdownChange(value) {
     setPage(1);
     setPaymentFilter(value);
+    if (value !== "all" && (entryScope === "cash_movement" || entryKind !== "all")) {
+      setEntryScope("all");
+      setEntryKind("all");
+    }
+  }
+
+  function handleClassificationFilterChange(value) {
+    setPage(1);
+    if (value === "all") {
+      setEntryScope("all");
+      setEntryKind("all");
+      return;
+    }
+    if (value === "scope:operating") {
+      setEntryScope("operating");
+      setEntryKind("all");
+      return;
+    }
+    if (value === "scope:cash_movement") {
+      setEntryScope("cash_movement");
+      setEntryKind("all");
+      setTypeFilter("all");
+      setPaymentFilter((prev) => (prev === "cash" || prev === "all" ? prev : "all"));
+      return;
+    }
+    if (value.startsWith("kind:")) {
+      const nextKind = value.slice(5);
+      setEntryScope("all");
+      setEntryKind(nextKind);
+      setTypeFilter("all");
+      setPaymentFilter((prev) => (prev === "cash" || prev === "all" ? prev : "all"));
+    }
   }
 
   async function handleViewDetails(tx) {
@@ -339,7 +398,18 @@ export default function TransactionsPage() {
   }
 
   const hasActiveFilters =
-    Boolean(debouncedSearch) || typeFilter !== "all" || paymentFilter !== "all";
+    Boolean(debouncedSearch) ||
+    typeFilter !== "all" ||
+    entryScope !== "all" ||
+    entryKind !== "all" ||
+    paymentFilter !== "all";
+
+  const classificationDropdownValue =
+    entryKind !== "all"
+      ? `kind:${entryKind}`
+      : entryScope !== "all"
+      ? `scope:${entryScope}`
+      : "all";
 
   const dropdownValue =
     paymentFilter === "digital" || paymentFilter === "card" || paymentFilter === "mobile_money"
@@ -375,7 +445,8 @@ export default function TransactionsPage() {
               <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <p className="font-semibold">
-                  Pending transaction check ({formatCurrency(unresolvedTxAttempt.snapshot.amount)} —{" "}
+                  Pending {getAttemptClassificationLabel(unresolvedTxAttempt.snapshot).toLowerCase()}{" "}
+                  check ({formatCurrency(unresolvedTxAttempt.snapshot.amount)} —{" "}
                   {unresolvedTxAttempt.snapshot.description})
                 </p>
                 <p className="text-xs text-amber-900 mt-0.5">
@@ -450,10 +521,18 @@ export default function TransactionsPage() {
 
             <button
               type="button"
-              aria-pressed={typeFilter === "all" && paymentFilter === "all"}
+              aria-pressed={
+                typeFilter === "all" &&
+                entryScope === "all" &&
+                entryKind === "all" &&
+                paymentFilter === "all"
+              }
               onClick={() => handleQuickChip("all")}
               className={`rounded-xl px-3.5 py-2 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
-                typeFilter === "all" && paymentFilter === "all"
+                typeFilter === "all" &&
+                entryScope === "all" &&
+                entryKind === "all" &&
+                paymentFilter === "all"
                   ? "bg-brand-blue border-brand-blue text-white"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
               }`}
@@ -486,6 +565,18 @@ export default function TransactionsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={entryScope === "cash_movement"}
+              onClick={() => handleQuickChip("cash_movement")}
+              className={`rounded-xl px-3.5 py-2 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
+                entryScope === "cash_movement"
+                  ? "bg-brand-blue border-brand-blue text-white"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              Cash movements
+            </button>
+            <button
+              type="button"
               aria-pressed={paymentFilter === "cash"}
               onClick={() => handleQuickChip("cash")}
               className={`rounded-xl px-3.5 py-2 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors ${
@@ -496,6 +587,26 @@ export default function TransactionsPage() {
             >
               Cash
             </button>
+
+            <select
+              aria-label="Entry classification filter"
+              value={classificationDropdownValue}
+              onChange={(e) => handleClassificationFilterChange(e.target.value)}
+              className={`rounded-xl border px-3 py-2 text-sm font-medium focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/15 ${
+                classificationDropdownValue !== "all"
+                  ? "border-brand-blue bg-blue-50/50 text-brand-navy"
+                  : "border-slate-200 bg-white text-slate-700"
+              }`}
+            >
+              <option value="all">All entry types</option>
+              <option value="scope:operating">Operating only</option>
+              <option value="scope:cash_movement">All cash movements</option>
+              {CASH_MOVEMENT_OPTIONS.map((opt) => (
+                <option key={opt.entryKind} value={`kind:${opt.entryKind}`}>
+                  {opt.shortLabel}
+                </option>
+              ))}
+            </select>
 
             <select
               aria-label="Digital payment filter"
@@ -548,7 +659,7 @@ export default function TransactionsPage() {
               description={
                 dayClosed
                   ? "This business day is closed with no transactions."
-                  : "Record your first income or expense entry for this business date."
+                  : "Record your first income, expense, or cash movement entry for this business date."
               }
               actionLabel={dayClosed ? undefined : "+ Add transaction"}
               onAction={dayClosed ? undefined : openCreateModal}

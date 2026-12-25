@@ -61,6 +61,12 @@ def test_dashboard_returns_zero_strings_for_empty_day(client: TestClient) -> Non
         "card_expenses": "0.00",
         "mobile_money_income": "0.00",
         "mobile_money_expenses": "0.00",
+        "bank_deposits": "0.00",
+        "bank_withdrawals": "0.00",
+        "owner_withdrawals": "0.00",
+        "owner_contributions": "0.00",
+        "net_cash_movements": "0.00",
+        "net_drawer_movement": "0.00",
         "transaction_count": 0,
         "recent_transactions": [],
     }

@@ -32,22 +32,71 @@ function formatMinorUnits(minor) {
 }
 
 /**
+ * Compute authoritative net physical cash movements using exact BigInt minor units
+ * from individual component totals (or fallback to net_cash_movements if components absent).
+ * Never double-counts net_cash_movements with individual movement fields.
+ *
+ * net_cash_movements = bank_withdrawals + owner_contributions - bank_deposits - owner_withdrawals
+ *
+ * @param {object | null | undefined} closing
+ * @returns {string | null}
+ */
+export function computeNetCashMovementsPreview(closing) {
+  if (!closing) return "0.00";
+  const hasIndividualFields =
+    closing.bank_withdrawals !== undefined ||
+    closing.owner_contributions !== undefined ||
+    closing.bank_deposits !== undefined ||
+    closing.owner_withdrawals !== undefined;
+
+  if (hasIndividualFields) {
+    const bw = toSignedMinorUnits(closing.bank_withdrawals ?? "0.00");
+    const oc = toSignedMinorUnits(closing.owner_contributions ?? "0.00");
+    const bd = toSignedMinorUnits(closing.bank_deposits ?? "0.00");
+    const ow = toSignedMinorUnits(closing.owner_withdrawals ?? "0.00");
+    if (bw === null || oc === null || bd === null || ow === null) {
+      return null;
+    }
+    return formatMinorUnits(bw + oc - bd - ow);
+  }
+
+  if (closing.net_cash_movements !== undefined && closing.net_cash_movements !== null) {
+    const parsed = toSignedMinorUnits(closing.net_cash_movements);
+    return parsed === null ? null : formatMinorUnits(parsed);
+  }
+
+  return "0.00";
+}
+
+/**
  * Compute an exact minor-unit preview of expected physical cash:
- * opening_cash + cash_income - cash_expenses.
+ * opening_cash + cash_income - cash_expenses + net_cash_movements.
  *
  * @param {string | null | undefined} openingInput
  * @param {string | null | undefined} cashIncomeStr
  * @param {string | null | undefined} cashExpensesStr
+ * @param {string | null | undefined} [netCashMovementsStr="0.00"]
  * @returns {string | null}
  */
-export function computeExpectedCashPreview(openingInput, cashIncomeStr, cashExpensesStr) {
+export function computeExpectedCashPreview(
+  openingInput,
+  cashIncomeStr,
+  cashExpensesStr,
+  netCashMovementsStr = "0.00"
+) {
   const openingMinor = toNonNegativeMinorUnits(openingInput);
   const incomeMinor = toSignedMinorUnits(cashIncomeStr);
   const expensesMinor = toSignedMinorUnits(cashExpensesStr);
-  if (openingMinor === null || incomeMinor === null || expensesMinor === null) {
+  const movementMinor = toSignedMinorUnits(netCashMovementsStr ?? "0.00");
+  if (
+    openingMinor === null ||
+    incomeMinor === null ||
+    expensesMinor === null ||
+    movementMinor === null
+  ) {
     return null;
   }
-  return formatMinorUnits(openingMinor + incomeMinor - expensesMinor);
+  return formatMinorUnits(openingMinor + incomeMinor - expensesMinor + movementMinor);
 }
 
 /**
@@ -119,11 +168,17 @@ export function computeClosingPreview({
   const activeOpeningInput =
     editingOpening || closing.opening_cash === null ? openingInput : closing.opening_cash;
 
-  const expectedCash = computeExpectedCashPreview(
-    activeOpeningInput,
-    closing.cash_income,
-    closing.cash_expenses
-  );
+  const netCashMovements = computeNetCashMovementsPreview(closing);
+  const expectedCash =
+    netCashMovements !== null
+      ? computeExpectedCashPreview(
+          activeOpeningInput,
+          closing.cash_income,
+          closing.cash_expenses,
+          netCashMovements
+        )
+      : null;
+
   const diffPreview =
     expectedCash !== null ? computeDifferencePreview(countedInput, expectedCash) : null;
 
