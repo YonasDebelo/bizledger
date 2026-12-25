@@ -33,6 +33,13 @@ class TransactionBase(BaseModel):
             raise ValueError("Amount must be a finite decimal number")
         return value.quantize(Decimal("0.01"))
 
+    @field_validator("transaction_time")
+    @classmethod
+    def validate_naive_transaction_time(cls, value: time) -> time:
+        if value.tzinfo is not None:
+            raise ValueError("Transaction time must not include a timezone offset")
+        return value
+
 
 class TransactionCreate(TransactionBase):
     """Payload for creating a transaction."""
@@ -65,6 +72,8 @@ class TransactionResponse(BaseModel):
 
     @field_serializer("transaction_time")
     def serialize_time(self, value: time) -> str:
+        if value.microsecond:
+            return value.isoformat(timespec="microseconds")
         return value.strftime("%H:%M:%S")
 
 

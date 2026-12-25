@@ -15,7 +15,7 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
-function AppRoutes() {
+function AppContent() {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -27,34 +27,36 @@ function AppRoutes() {
   }
 
   return (
-    <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <AuthPage />} />
-      <Route
-        path="/"
-        element={
-          <ProtectedRoute>
-            <DashboardPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/transactions"
-        element={
-          <ProtectedRoute>
-            <TransactionsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/closing"
-        element={
-          <ProtectedRoute>
-            <DailyClosingPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route path="*" element={<Navigate to={user ? "/" : "/login"} replace />} />
-    </Routes>
+    <DateProvider key={user?.id ?? "anon"}>
+      <Routes>
+        <Route path="/login" element={user ? <Navigate to="/" replace /> : <AuthPage />} />
+        <Route
+          path="/"
+          element={
+            <ProtectedRoute>
+              <DashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/transactions"
+          element={
+            <ProtectedRoute>
+              <TransactionsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/closing"
+          element={
+            <ProtectedRoute>
+              <DailyClosingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="*" element={<Navigate to={user ? "/" : "/login"} replace />} />
+      </Routes>
+    </DateProvider>
   );
 }
 
@@ -62,9 +64,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <DateProvider>
-          <AppRoutes />
-        </DateProvider>
+        <AppContent />
       </AuthProvider>
     </BrowserRouter>
   );

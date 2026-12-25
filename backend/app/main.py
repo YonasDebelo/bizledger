@@ -163,7 +163,8 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         allow_origins=resolved_settings.CORS_ORIGINS,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-CSRF-Token"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
+        expose_headers=["Idempotency-Replayed"],
     )
     application.add_middleware(
         TrustedHostMiddleware,

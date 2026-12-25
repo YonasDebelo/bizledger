@@ -63,6 +63,7 @@ describe("date and time formatters", () => {
     assert.equal(formatTime12h("00:05"), "12:05 AM");
     assert.equal(formatTime12h("12:00"), "12:00 PM");
     assert.equal(formatTime12h("23:59:59"), "11:59 PM");
+    assert.equal(formatTime12h("09:30:15.123456"), "09:30 AM");
     assert.equal(formatTime12h("25:00"), "25:00");
     assert.equal(formatTime12h("11:75"), "11:75");
   });

@@ -122,7 +122,7 @@ export function formatBusinessDate(isoDate) {
 }
 
 /**
- * Format "HH:MM" or "HH:MM:SS" into "11:32 AM".
+ * Format "HH:MM", "HH:MM:SS", or "HH:MM:SS.ffffff" into "11:32 AM".
  * Returns the original value unchanged if the time is invalid.
  *
  * @param {string} timeStr
@@ -132,7 +132,7 @@ export function formatTime12h(timeStr) {
   if (typeof timeStr !== "string") {
     return timeStr ?? "";
   }
-  const match = timeStr.match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  const match = timeStr.match(/^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?$/);
   if (!match) {
     return timeStr;
   }

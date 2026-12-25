@@ -362,19 +362,27 @@ def test_api_docs_availability_by_environment() -> None:
 
 def test_cors_preflight_and_host_middleware_interaction() -> None:
     prod_app = create_app(_make_prod_settings())
+    _override_healthy_db(prod_app)
     with TestClient(prod_app, base_url="https://api.bizledger.example") as prod_client:
         preflight = prod_client.options(
-            "/api/auth/login",
+            "/api/transactions",
             headers={
                 "Origin": "https://app.bizledger.example",
                 "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token",
+                "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token, Idempotency-Key",
             },
         )
         assert preflight.status_code == 200
         assert preflight.headers["access-control-allow-origin"] == "https://app.bizledger.example"
         assert preflight.headers["access-control-allow-credentials"] == "true"
+        assert "idempotency-key" in preflight.headers["access-control-allow-headers"].lower()
         assert preflight.headers["strict-transport-security"] == "max-age=31536000"
+
+        cors_resp = prod_client.get(
+            "/api/health",
+            headers={"Origin": "https://app.bizledger.example"},
+        )
+        assert "idempotency-replayed" in cors_resp.headers.get("access-control-expose-headers", "").lower()
 
         spoofed_preflight = prod_client.options(
             "/api/auth/login",

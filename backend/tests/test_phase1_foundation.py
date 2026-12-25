@@ -12,7 +12,12 @@ from app.models import DailyClosing, Transaction, User
 def test_models_registered_and_use_numeric_precision() -> None:
     """Verify core tables exist on Base.metadata and monetary columns use NUMERIC(12, 2)."""
     table_names = set(Base.metadata.tables.keys())
-    assert {"users", "transactions", "daily_closings"}.issubset(table_names)
+    assert {
+        "users",
+        "transactions",
+        "transaction_idempotency_keys",
+        "daily_closings",
+    }.issubset(table_names)
 
     tx_amount_col = Transaction.__table__.c.amount
     assert isinstance(tx_amount_col.type, Numeric)

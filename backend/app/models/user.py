@@ -9,6 +9,7 @@ from app.core.database import Base
 if TYPE_CHECKING:
     from app.models.daily_closing import DailyClosing
     from app.models.transaction import Transaction
+    from app.models.transaction_idempotency import TransactionIdempotencyKey
 
 
 class User(Base):
@@ -38,6 +39,10 @@ class User(Base):
         cascade="all, delete-orphan",
     )
     daily_closings: Mapped[list["DailyClosing"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    transaction_idempotency_keys: Mapped[list["TransactionIdempotencyKey"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
     )

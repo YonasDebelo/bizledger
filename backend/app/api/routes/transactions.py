@@ -1,6 +1,9 @@
 from datetime import date
+import re
+import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_current_user_for_mutation
@@ -15,8 +18,11 @@ from app.schemas.transaction import (
 )
 from app.services.closing_service import BusinessDayClosedError
 from app.services.transaction_service import (
+    IdempotencyConflictError,
+    IdempotencyDeletedTransactionError,
+    IdempotencyPayloadMismatchError,
     TransactionNotFoundError,
-    create_transaction,
+    create_transaction_with_idempotency,
     delete_transaction,
     get_transaction,
     list_transactions,
@@ -24,6 +30,46 @@ from app.services.transaction_service import (
 )
 
 router = APIRouter(prefix="/api/transactions", tags=["transactions"])
+
+_UUIDV4_REGEX = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+)
+
+
+def parse_idempotency_key(request: Request) -> uuid.UUID | None:
+    """Parse and validate an optional UUIDv4 Idempotency-Key HTTP request header."""
+    raw_values = request.headers.getlist("idempotency-key")
+    if not raw_values:
+        return None
+    if len(raw_values) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Repeated Idempotency-Key header is not allowed.",
+        )
+    raw_key = raw_values[0].strip()
+    if not raw_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key header cannot be empty.",
+        )
+    if not _UUIDV4_REGEX.fullmatch(raw_key):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key header must be a valid UUIDv4.",
+        )
+    try:
+        parsed = uuid.UUID(raw_key)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key header must be a valid UUIDv4.",
+        ) from exc
+    if parsed.version != 4 or parsed.variant != uuid.RFC_4122:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key header must be a valid UUIDv4.",
+        )
+    return parsed
 
 
 @router.get("", response_model=TransactionListResponse)
@@ -75,21 +121,48 @@ def get_user_transaction(
     return TransactionResponse.model_validate(tx)
 
 
+def _conflict_response(exc: Exception) -> JSONResponse:
+    """Build a backward-compatible 409 Conflict JSON body with a machine-readable error code."""
+    if isinstance(exc, IdempotencyPayloadMismatchError):
+        code = "IDEMPOTENCY_PAYLOAD_MISMATCH"
+    elif isinstance(exc, IdempotencyDeletedTransactionError):
+        code = "IDEMPOTENCY_TRANSACTION_DELETED"
+    elif isinstance(exc, BusinessDayClosedError):
+        code = "BUSINESS_DAY_CLOSED"
+    else:
+        code = "CONFLICT"
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": str(exc), "code": code},
+    )
+
+
 @router.post("", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED)
 def create_user_transaction(
     payload: TransactionCreate,
+    request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user_for_mutation),
     db: Session = Depends(get_db),
 ) -> TransactionResponse:
-    """Create a new transaction owned by the authenticated user."""
+    """Create a new transaction owned by the authenticated user with optional idempotency."""
+    idempotency_key = parse_idempotency_key(request)
     try:
-        tx = create_transaction(db, user_id=current_user.id, payload=payload)
-    except BusinessDayClosedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        ) from exc
-    return TransactionResponse.model_validate(tx)
+        result = create_transaction_with_idempotency(
+            db,
+            user_id=current_user.id,
+            payload=payload,
+            idempotency_key=idempotency_key,
+        )
+    except (BusinessDayClosedError, IdempotencyConflictError) as exc:
+        return _conflict_response(exc)
+
+    if result.replayed:
+        response.status_code = status.HTTP_200_OK
+        response.headers["Idempotency-Replayed"] = "true"
+    else:
+        response.status_code = status.HTTP_201_CREATED
+    return TransactionResponse.model_validate(result.transaction)
 
 
 @router.put("/{transaction_id}", response_model=TransactionResponse)

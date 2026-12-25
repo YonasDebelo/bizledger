@@ -1,16 +1,102 @@
+from dataclasses import dataclass
 from datetime import date
+import hashlib
+import json
+import uuid
 
 from sqlalchemy import Select, func, or_, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.transaction import PaymentMethod, Transaction, TransactionStatus, TransactionType
+from app.models.transaction_idempotency import TransactionIdempotencyKey
 from app.schemas.transaction import TransactionCreate, TransactionUpdate
 from app.services.closing_service import acquire_user_day_lock, ensure_days_open
 
 
 class TransactionNotFoundError(Exception):
     """Raised when a transaction does not exist or is not owned by the current user."""
+
+
+class IdempotencyConflictError(Exception):
+    """Base error raised when an Idempotency-Key conflicts with a prior request state."""
+
+
+class IdempotencyPayloadMismatchError(IdempotencyConflictError):
+    """Raised when an Idempotency-Key is reused with different validated request data."""
+
+
+class IdempotencyDeletedTransactionError(IdempotencyConflictError):
+    """Raised when replaying an Idempotency-Key whose created transaction was deleted."""
+
+
+@dataclass(frozen=True)
+class CreateTransactionResult:
+    """Result of transaction creation indicating whether it was replayed from idempotency state."""
+
+    transaction: Transaction
+    replayed: bool = False
+
+
+def compute_transaction_request_hash(payload: TransactionCreate) -> str:
+    """Compute a deterministic SHA-256 hex digest of the validated TransactionCreate payload."""
+    canonical = {
+        "amount": f"{payload.amount:.2f}",
+        "business_date": payload.business_date.isoformat(),
+        "category": payload.category,
+        "description": payload.description,
+        "payment_method": payload.payment_method.value,
+        "transaction_time": payload.transaction_time.isoformat(timespec="microseconds"),
+        "type": payload.type.value,
+    }
+    encoded = json.dumps(
+        canonical,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _is_idempotency_unique_violation(exc: IntegrityError) -> bool:
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None)
+    diag = getattr(orig, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None)
+    return sqlstate == "23505" and constraint_name == "uq_transaction_idempotency_keys_user_key"
+
+
+def _resolve_existing_idempotency_record(
+    db: Session,
+    *,
+    user_id: int,
+    existing_key: TransactionIdempotencyKey,
+    request_hash: str,
+) -> CreateTransactionResult:
+    if existing_key.request_hash != request_hash:
+        db.rollback()
+        raise IdempotencyPayloadMismatchError(
+            "Idempotency-Key has already been used with a different transaction payload."
+        )
+
+    if existing_key.transaction_id is None:
+        db.rollback()
+        raise IdempotencyDeletedTransactionError(
+            "The transaction created with this Idempotency-Key has already been deleted."
+        )
+
+    existing_tx = db.scalar(
+        _scoped_query(user_id).where(Transaction.id == existing_key.transaction_id)
+    )
+    if existing_tx is None:
+        db.rollback()
+        raise IdempotencyDeletedTransactionError(
+            "The transaction created with this Idempotency-Key has already been deleted."
+        )
+
+    db.expunge(existing_tx)
+    db.rollback()
+    return CreateTransactionResult(transaction=existing_tx, replayed=True)
 
 
 def _escape_like(term: str) -> str:
@@ -87,6 +173,110 @@ def get_transaction(db: Session, *, user_id: int, transaction_id: int) -> Transa
     return tx
 
 
+def create_transaction_with_idempotency(
+    db: Session,
+    *,
+    user_id: int,
+    payload: TransactionCreate,
+    idempotency_key: uuid.UUID | None = None,
+) -> CreateTransactionResult:
+    """
+    Persist a new ledger transaction owned exclusively by user_id, with optional
+    durable owner-scoped idempotency protection.
+    """
+    if idempotency_key is None:
+        try:
+            ensure_days_open(db, user_id=user_id, business_dates=[payload.business_date])
+            tx = Transaction(
+                user_id=user_id,
+                business_date=payload.business_date,
+                transaction_time=payload.transaction_time,
+                type=payload.type.value,
+                amount=payload.amount,
+                description=payload.description,
+                category=payload.category,
+                payment_method=payload.payment_method.value,
+                status=TransactionStatus.COMPLETED.value,
+            )
+            db.add(tx)
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        db.refresh(tx)
+        return CreateTransactionResult(transaction=tx, replayed=False)
+
+    request_hash = compute_transaction_request_hash(payload)
+
+    try:
+        acquire_user_day_lock(db, user_id=user_id, business_dates=[])
+        existing_key = db.scalar(
+            select(TransactionIdempotencyKey).where(
+                TransactionIdempotencyKey.user_id == user_id,
+                TransactionIdempotencyKey.idempotency_key == idempotency_key,
+            )
+        )
+        if existing_key is not None:
+            return _resolve_existing_idempotency_record(
+                db,
+                user_id=user_id,
+                existing_key=existing_key,
+                request_hash=request_hash,
+            )
+
+        ensure_days_open(db, user_id=user_id, business_dates=[payload.business_date])
+        tx = Transaction(
+            user_id=user_id,
+            business_date=payload.business_date,
+            transaction_time=payload.transaction_time,
+            type=payload.type.value,
+            amount=payload.amount,
+            description=payload.description,
+            category=payload.category,
+            payment_method=payload.payment_method.value,
+            status=TransactionStatus.COMPLETED.value,
+        )
+        db.add(tx)
+        db.flush()
+
+        key_record = TransactionIdempotencyKey(
+            user_id=user_id,
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+            transaction_id=tx.id,
+        )
+        db.add(key_record)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if _is_idempotency_unique_violation(exc):
+            try:
+                acquire_user_day_lock(db, user_id=user_id, business_dates=[])
+                existing_key = db.scalar(
+                    select(TransactionIdempotencyKey).where(
+                        TransactionIdempotencyKey.user_id == user_id,
+                        TransactionIdempotencyKey.idempotency_key == idempotency_key,
+                    )
+                )
+                if existing_key is not None:
+                    return _resolve_existing_idempotency_record(
+                        db,
+                        user_id=user_id,
+                        existing_key=existing_key,
+                        request_hash=request_hash,
+                    )
+            except BaseException:
+                db.rollback()
+                raise
+        raise
+    except BaseException:
+        db.rollback()
+        raise
+
+    db.refresh(tx)
+    return CreateTransactionResult(transaction=tx, replayed=False)
+
+
 def create_transaction(
     db: Session,
     *,
@@ -94,27 +284,12 @@ def create_transaction(
     payload: TransactionCreate,
 ) -> Transaction:
     """Persist a new ledger transaction owned exclusively by user_id."""
-    ensure_days_open(db, user_id=user_id, business_dates=[payload.business_date])
-
-    tx = Transaction(
+    return create_transaction_with_idempotency(
+        db,
         user_id=user_id,
-        business_date=payload.business_date,
-        transaction_time=payload.transaction_time,
-        type=payload.type.value,
-        amount=payload.amount,
-        description=payload.description,
-        category=payload.category,
-        payment_method=payload.payment_method.value,
-        status=TransactionStatus.COMPLETED.value,
-    )
-    db.add(tx)
-    try:
-        db.commit()
-    except SQLAlchemyError:
-        db.rollback()
-        raise
-    db.refresh(tx)
-    return tx
+        payload=payload,
+        idempotency_key=None,
+    ).transaction
 
 
 def update_transaction(

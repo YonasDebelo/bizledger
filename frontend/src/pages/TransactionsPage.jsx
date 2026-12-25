@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { Lock, Plus, Search } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, Lock, Plus, RefreshCw, Search } from "lucide-react";
 import { Link } from "react-router-dom";
+import { authApi } from "../api/authApi";
+import { getCookie } from "../api/client";
 import { closingsApi } from "../api/closingsApi";
 import { transactionsApi } from "../api/transactionsApi";
 import ConfirmDialog from "../components/common/ConfirmDialog";
@@ -11,10 +13,22 @@ import TransactionCardList from "../components/transactions/TransactionCardList"
 import TransactionDetailModal from "../components/transactions/TransactionDetailModal";
 import TransactionModal from "../components/transactions/TransactionModal";
 import TransactionTable from "../components/transactions/TransactionTable";
+import { useAuth } from "../context/AuthContext";
 import { useBusinessDate } from "../context/DateContext";
 import { formatBusinessDate, formatCurrency } from "../utils/formatters";
+import {
+  executeSessionPinnedCreation,
+  isAttemptOwnedByCurrentUser,
+} from "../utils/transactionSubmission";
 
 export default function TransactionsPage() {
+  const {
+    user,
+    refreshUser,
+    unresolvedTxAttempt,
+    setUnresolvedTxAttemptForUser,
+    clearUnresolvedTxAttempt,
+  } = useAuth();
   const { businessDate, setBusinessDate } = useBusinessDate();
 
   const [searchInput, setSearchInput] = useState("");
@@ -34,6 +48,7 @@ export default function TransactionsPage() {
   // Modal states
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState(null);
+  const [resolvingUnresolved, setResolvingUnresolved] = useState(false);
 
   const [detailTx, setDetailTx] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -42,6 +57,39 @@ export default function TransactionsPage() {
   const [deletingTx, setDeletingTx] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [refreshWarning, setRefreshWarning] = useState("");
+
+  const mountedRef = useRef(true);
+  const activeUserIdRef = useRef(user?.id ?? null);
+  activeUserIdRef.current = user?.id ?? null;
+  const listSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    listSeqRef.current += 1;
+    setModalOpen(false);
+    setEditingTx(null);
+    setResolvingUnresolved(false);
+    setDetailTx(null);
+    setDeletingTx(null);
+    setRefreshWarning("");
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!unresolvedTxAttempt) return undefined;
+    function handleBeforeUnload(event) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [unresolvedTxAttempt]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -55,40 +103,70 @@ export default function TransactionsPage() {
     setPage(1);
   }, [businessDate]);
 
-  const loadTransactions = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const params = {
-        business_date: businessDate,
-        page,
-        page_size: pageSize,
-      };
-      if (debouncedSearch) params.search = debouncedSearch;
-      if (typeFilter !== "all") params.type = typeFilter;
-      if (paymentFilter === "digital") {
-        params.digital_only = true;
-      } else if (paymentFilter !== "all") {
-        params.payment_method = paymentFilter;
-      }
+  const loadTransactions = useCallback(
+    async ({ targetPage } = {}) => {
+      const effectivePage = typeof targetPage === "number" ? targetPage : page;
+      const requestSeq = ++listSeqRef.current;
+      const requestOwnerId = activeUserIdRef.current;
+      setLoading(true);
+      setError("");
+      setRefreshWarning("");
+      try {
+        const params = {
+          business_date: businessDate,
+          page: effectivePage,
+          page_size: pageSize,
+        };
+        if (debouncedSearch) params.search = debouncedSearch;
+        if (typeFilter !== "all") params.type = typeFilter;
+        if (paymentFilter === "digital") {
+          params.digital_only = true;
+        } else if (paymentFilter !== "all") {
+          params.payment_method = paymentFilter;
+        }
 
-      const [data, closing] = await Promise.all([
-        transactionsApi.list(params),
-        closingsApi.getByDate(businessDate),
-      ]);
-      setItems(data.items || []);
-      setTotal(data.total || 0);
-      setTotalPages(data.total_pages || 1);
-      setDayClosed(closing?.status === "closed");
-    } catch (err) {
-      setError(err.message || "Failed to load transactions.");
-    } finally {
-      setLoading(false);
-    }
-  }, [businessDate, debouncedSearch, typeFilter, paymentFilter, page, pageSize]);
+        const [data, closing] = await Promise.all([
+          transactionsApi.list(params),
+          closingsApi.getByDate(businessDate),
+        ]);
+        if (
+          !mountedRef.current ||
+          requestSeq !== listSeqRef.current ||
+          !isAttemptOwnedByCurrentUser({
+            attemptOwnerId: requestOwnerId,
+            currentOwnerId: activeUserIdRef.current,
+          })
+        ) {
+          return;
+        }
+        setItems(data.items || []);
+        setTotal(data.total || 0);
+        setTotalPages(data.total_pages || 1);
+        setDayClosed(closing?.status === "closed");
+      } catch (err) {
+        if (
+          !mountedRef.current ||
+          requestSeq !== listSeqRef.current ||
+          !isAttemptOwnedByCurrentUser({
+            attemptOwnerId: requestOwnerId,
+            currentOwnerId: activeUserIdRef.current,
+          })
+        ) {
+          return;
+        }
+        setError(err.message || "Failed to load transactions.");
+        throw err;
+      } finally {
+        if (mountedRef.current && requestSeq === listSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [businessDate, debouncedSearch, typeFilter, paymentFilter, page, pageSize]
+  );
 
   useEffect(() => {
-    loadTransactions();
+    loadTransactions().catch(() => {});
   }, [loadTransactions]);
 
   function clearAllFilters() {
@@ -135,12 +213,21 @@ export default function TransactionsPage() {
   function openCreateModal() {
     if (dayClosed) return;
     setEditingTx(null);
+    setResolvingUnresolved(false);
+    setModalOpen(true);
+  }
+
+  function openResolveModal() {
+    if (!unresolvedTxAttempt) return;
+    setEditingTx(null);
+    setResolvingUnresolved(true);
     setModalOpen(true);
   }
 
   function openEditModal(tx) {
     if (dayClosed) return;
     setDetailTx(null);
+    setResolvingUnresolved(false);
     setEditingTx(tx);
     setModalOpen(true);
   }
@@ -152,24 +239,84 @@ export default function TransactionsPage() {
     setDeletingTx(tx);
   }
 
-  async function handleSaveTransaction(payload) {
+  async function handleSaveTransaction(payload, options = {}) {
+    const requestOwnerId = activeUserIdRef.current;
     if (editingTx) {
       const updated = await transactionsApi.update(editingTx.id, payload);
+      if (
+        !mountedRef.current ||
+        !isAttemptOwnedByCurrentUser({
+          attemptOwnerId: requestOwnerId,
+          currentOwnerId: activeUserIdRef.current,
+        })
+      ) {
+        return;
+      }
       if (updated.business_date !== businessDate) {
         setBusinessDate(updated.business_date);
       } else {
-        await loadTransactions();
+        try {
+          await loadTransactions();
+        } catch {
+          if (mountedRef.current) {
+            setRefreshWarning(
+              "Your changes were saved, but we couldn't refresh the list. Refresh to view them."
+            );
+          }
+        }
       }
       return;
     }
 
-    const created = await transactionsApi.create(payload);
+    const created = await executeSessionPinnedCreation({
+      requestOwnerId,
+      readCsrfToken: () => getCookie("csrf_token"),
+      getMe: () => authApi.getMe(),
+      createTransaction: ({ csrfToken }) =>
+        transactionsApi.create(payload, {
+          idempotencyKey: options.idempotencyKey,
+          csrfToken,
+        }),
+      onSessionChanged: async () => {
+        clearUnresolvedTxAttempt();
+        await refreshUser();
+      },
+    });
+    if (
+      !mountedRef.current ||
+      !isAttemptOwnedByCurrentUser({
+        attemptOwnerId: requestOwnerId,
+        currentOwnerId: activeUserIdRef.current,
+      })
+    ) {
+      return;
+    }
+    clearUnresolvedTxAttempt(options.idempotencyKey);
+    if (unresolvedTxAttempt?.idempotencyKey === options.idempotencyKey) {
+      setResolvingUnresolved(false);
+    }
+    setRefreshWarning("");
     if (created.business_date !== businessDate) {
       setBusinessDate(created.business_date);
     } else {
       setPage(1);
-      await loadTransactions();
+      try {
+        await loadTransactions({ targetPage: 1 });
+      } catch {
+        if (mountedRef.current) {
+          setRefreshWarning(
+            "Your transaction was saved, but we couldn't refresh the list. Refresh to view it."
+          );
+        }
+      }
     }
+  }
+
+  function handleReviewLedger() {
+    setModalOpen(false);
+    setEditingTx(null);
+    setResolvingUnresolved(false);
+    loadTransactions().catch(() => {});
   }
 
   async function handleConfirmDelete() {
@@ -182,7 +329,7 @@ export default function TransactionsPage() {
       if (items.length === 1 && page > 1) {
         setPage((p) => p - 1);
       } else {
-        await loadTransactions();
+        await loadTransactions().catch(() => {});
       }
     } catch (err) {
       setDeleteError(err.message || "Failed to delete transaction.");
@@ -216,6 +363,73 @@ export default function TransactionsPage() {
             >
               Reopen in Daily closing
             </Link>
+          </div>
+        )}
+
+        {unresolvedTxAttempt && (
+          <div
+            role="alert"
+            className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 text-sm text-amber-950">
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <p className="font-semibold">
+                  Pending transaction check ({formatCurrency(unresolvedTxAttempt.snapshot.amount)} —{" "}
+                  {unresolvedTxAttempt.snapshot.description})
+                </p>
+                <p className="text-xs text-amber-900 mt-0.5">
+                  We couldn&apos;t confirm whether this transaction from{" "}
+                  {formatBusinessDate(unresolvedTxAttempt.snapshot.business_date)} was saved. Do not
+                  re-enter it as a new transaction—refresh the list, retry saving, or clear this
+                  notice only after confirming it is already recorded.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => loadTransactions().catch(() => {})}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white hover:bg-amber-100/50 px-3 py-1.5 text-xs font-semibold text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Refresh list</span>
+              </button>
+              <button
+                type="button"
+                onClick={openResolveModal}
+                className="rounded-xl bg-brand-blue hover:bg-brand-blueHover px-3.5 py-1.5 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+              >
+                Review &amp; retry
+              </button>
+              <button
+                type="button"
+                onClick={() => clearUnresolvedTxAttempt()}
+                className="rounded-xl border border-amber-300 bg-transparent hover:bg-amber-100/70 px-3 py-1.5 text-xs font-medium text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+              >
+                Dismiss notice
+              </button>
+            </div>
+          </div>
+        )}
+
+        {refreshWarning && (
+          <div
+            role="alert"
+            className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 text-sm text-amber-900 font-medium">
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" aria-hidden="true" />
+              <span>{refreshWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadTransactions().catch(() => {})}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white hover:bg-amber-100/50 px-3.5 py-1.5 text-xs font-semibold text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Refresh list</span>
+            </button>
           </div>
         )}
 
@@ -318,7 +532,7 @@ export default function TransactionsPage() {
           <ErrorState
             title="Failed to load data"
             description={error}
-            onRetry={loadTransactions}
+            onRetry={() => loadTransactions().catch(() => {})}
           />
         ) : items.length === 0 ? (
           hasActiveFilters ? (
@@ -374,12 +588,17 @@ export default function TransactionsPage() {
       <TransactionModal
         open={modalOpen}
         initialTransaction={editingTx}
+        unresolvedAttempt={resolvingUnresolved ? unresolvedTxAttempt : null}
         defaultBusinessDate={businessDate}
         onClose={() => {
           setModalOpen(false);
           setEditingTx(null);
+          setResolvingUnresolved(false);
         }}
         onSave={handleSaveTransaction}
+        onPreserveUnresolvedAttempt={setUnresolvedTxAttemptForUser}
+        onClearUnresolvedAttempt={clearUnresolvedTxAttempt}
+        onReviewLedger={handleReviewLedger}
       />
 
       <TransactionDetailModal

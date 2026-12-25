@@ -13,6 +13,10 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.details = details;
+    this.code =
+      details && typeof details === "object" && typeof details.code === "string"
+        ? details.code
+        : null;
   }
 }
 
@@ -61,14 +65,16 @@ function extractErrorMessage(payload, fallback) {
  * Send an authenticated REST request using HttpOnly cookies and double-submit CSRF protection.
  *
  * @param {string} path
- * @param {RequestInit & { body?: unknown }} [options]
+ * @param {RequestInit & { body?: unknown, timeoutMs?: number }} [options]
  * @returns {Promise<any>}
  */
 export async function apiRequest(path, options = {}) {
-  const method = (options.method || "GET").toUpperCase();
-  const headers = new Headers(options.headers || {});
+  const { timeoutMs, body: rawBody, headers: rawHeaders, method: rawMethod, signal: callerSignal, ...restOptions } =
+    options;
+  const method = (rawMethod || "GET").toUpperCase();
+  const headers = new Headers(rawHeaders || {});
 
-  let body = options.body;
+  let body = rawBody;
   if (body !== undefined && body !== null && !(body instanceof FormData) && typeof body !== "string") {
     if (!headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
@@ -76,28 +82,59 @@ export async function apiRequest(path, options = {}) {
     body = JSON.stringify(body);
   }
 
-  if (MUTATING_METHODS.has(method)) {
+  if (MUTATING_METHODS.has(method) && !headers.has(CSRF_HEADER_NAME)) {
     const csrfToken = getCookie(CSRF_COOKIE_NAME);
     if (csrfToken) {
       headers.set(CSRF_HEADER_NAME, csrfToken);
     }
   }
 
-  const response = await fetch(path, {
-    ...options,
-    method,
-    headers,
-    body,
-    credentials: "include",
-  });
+  let timeoutId = null;
+  let signal = callerSignal;
+  let controller = null;
+  const effectiveTimeoutMs = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : 0;
+  let cleanupAbortListener = null;
 
-  const isJson = (response.headers.get("content-type") || "").includes("application/json");
-  const data = isJson ? await response.json().catch(() => null) : null;
-
-  if (!response.ok) {
-    const message = extractErrorMessage(data, `Request failed (${response.status})`);
-    throw new ApiError(message, response.status, data);
+  if (effectiveTimeoutMs > 0 && typeof AbortController !== "undefined") {
+    controller = new AbortController();
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        controller.abort();
+      } else {
+        const onCallerAbort = () => controller.abort();
+        callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+        cleanupAbortListener = () => callerSignal.removeEventListener("abort", onCallerAbort);
+      }
+    }
+    signal = controller.signal;
+    timeoutId = setTimeout(() => controller.abort(), effectiveTimeoutMs);
   }
 
-  return data;
+  try {
+    const response = await fetch(path, {
+      ...restOptions,
+      method,
+      headers,
+      body,
+      signal,
+      credentials: "include",
+    });
+
+    const isJson = (response.headers.get("content-type") || "").includes("application/json");
+    const data = isJson ? await response.json().catch(() => null) : null;
+
+    if (!response.ok) {
+      const message = extractErrorMessage(data, `Request failed (${response.status})`);
+      throw new ApiError(message, response.status, data);
+    }
+
+    return data;
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+    if (cleanupAbortListener) {
+      cleanupAbortListener();
+    }
+  }
 }

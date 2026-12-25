@@ -1,4 +1,9 @@
 import { apiRequest } from "./client.js";
+import {
+  InvalidCreationResponseError,
+  isValidCreatedTransactionResponse,
+  isValidUuidV4,
+} from "../utils/transactionSubmission.js";
 
 function buildQueryString(params) {
   const query = new URLSearchParams();
@@ -11,6 +16,8 @@ function buildQueryString(params) {
   return str ? `?${str}` : "";
 }
 
+const CREATE_TIMEOUT_MS = 15_000;
+
 export const transactionsApi = {
   list(params = {}) {
     return apiRequest(`/api/transactions${buildQueryString(params)}`);
@@ -20,11 +27,27 @@ export const transactionsApi = {
     return apiRequest(`/api/transactions/${id}`);
   },
 
-  create(payload) {
-    return apiRequest("/api/transactions", {
+  async create(payload, options = {}) {
+    const idempotencyKey = options?.idempotencyKey;
+    if (!isValidUuidV4(idempotencyKey)) {
+      throw new Error("A valid UUIDv4 idempotencyKey is required to create a transaction.");
+    }
+    const headers = new Headers(options?.headers || {});
+    headers.set("Idempotency-Key", idempotencyKey.trim().toLowerCase());
+    if (options?.csrfToken && !headers.has("X-CSRF-Token")) {
+      headers.set("X-CSRF-Token", options.csrfToken);
+    }
+    const data = await apiRequest("/api/transactions", {
       method: "POST",
+      headers,
       body: payload,
+      timeoutMs: typeof options?.timeoutMs === "number" ? options.timeoutMs : CREATE_TIMEOUT_MS,
+      signal: options?.signal,
     });
+    if (!isValidCreatedTransactionResponse(data)) {
+      throw new InvalidCreationResponseError();
+    }
+    return data;
   },
 
   update(id, payload) {
