@@ -17,10 +17,12 @@ from app.schemas.transaction import (
     TransactionUpdate,
 )
 from app.services.closing_service import BusinessDayClosedError
+from app.services.ledger_service import build_transaction_credit_metadata
 from app.services.transaction_service import (
     IdempotencyConflictError,
     IdempotencyDeletedTransactionError,
     IdempotencyPayloadMismatchError,
+    LinkedCreditTransactionError,
     TransactionClassificationError,
     TransactionNotFoundError,
     create_transaction_with_idempotency,
@@ -73,15 +75,26 @@ def parse_idempotency_key(request: Request) -> uuid.UUID | None:
     return parsed
 
 
+def _serialize_transaction_with_credit(tx, meta_map: dict) -> TransactionResponse:
+    base = TransactionResponse.model_validate(tx)
+    meta = meta_map.get(tx.id)
+    if not meta:
+        return base
+    return base.model_copy(update=meta)
+
+
 @router.get("", response_model=TransactionListResponse)
 def list_user_transactions(
     business_date: date | None = Query(default=None),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
     search: str | None = Query(default=None, max_length=120),
     entry_scope: EntryScope = Query(default=EntryScope.ALL),
     entry_kind: EntryKind | None = Query(default=None),
     type: TransactionType | None = Query(default=None),
     payment_method: PaymentMethod | None = Query(default=None),
     digital_only: bool = Query(default=False),
+    include_voided: bool = Query(default=True),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=8, ge=1, le=50),
     current_user: User = Depends(get_current_user),
@@ -92,17 +105,21 @@ def list_user_transactions(
         db,
         user_id=current_user.id,
         business_date=business_date,
+        start_date=start_date,
+        end_date=end_date,
         search=search,
         entry_scope=entry_scope,
         entry_kind=entry_kind,
         tx_type=type,
         payment_method=payment_method,
         digital_only=digital_only,
+        include_voided=include_voided,
         page=page,
         page_size=page_size,
     )
+    meta_map = build_transaction_credit_metadata(db, user_id=current_user.id, transactions=items)
     return TransactionListResponse.build(
-        items=[TransactionResponse.model_validate(item) for item in items],
+        items=[_serialize_transaction_with_credit(item, meta_map) for item in items],
         total=total,
         page=page,
         page_size=page_size,
@@ -123,7 +140,8 @@ def get_user_transaction(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    return TransactionResponse.model_validate(tx)
+    meta_map = build_transaction_credit_metadata(db, user_id=current_user.id, transactions=[tx])
+    return _serialize_transaction_with_credit(tx, meta_map)
 
 
 def _conflict_response(exc: Exception) -> JSONResponse:
@@ -132,6 +150,8 @@ def _conflict_response(exc: Exception) -> JSONResponse:
         code = "IDEMPOTENCY_PAYLOAD_MISMATCH"
     elif isinstance(exc, IdempotencyDeletedTransactionError):
         code = "IDEMPOTENCY_TRANSACTION_DELETED"
+    elif isinstance(exc, LinkedCreditTransactionError):
+        code = "LINKED_CREDIT_TRANSACTION"
     elif isinstance(exc, BusinessDayClosedError):
         code = "BUSINESS_DAY_CLOSED"
     else:
@@ -159,6 +179,11 @@ def create_user_transaction(
             payload=payload,
             idempotency_key=idempotency_key,
         )
+    except TransactionClassificationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except (BusinessDayClosedError, IdempotencyConflictError) as exc:
         return _conflict_response(exc)
 
@@ -195,7 +220,7 @@ def update_user_transaction(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
-    except BusinessDayClosedError as exc:
+    except (BusinessDayClosedError, LinkedCreditTransactionError) as exc:
         return _conflict_response(exc)
     return TransactionResponse.model_validate(tx)
 
@@ -218,6 +243,6 @@ def delete_user_transaction(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    except BusinessDayClosedError as exc:
+    except (BusinessDayClosedError, LinkedCreditTransactionError) as exc:
         return _conflict_response(exc)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

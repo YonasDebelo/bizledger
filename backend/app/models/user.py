@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 if TYPE_CHECKING:
+    from app.models.credit import CreditIdempotencyKey, CreditRepayment, CreditSale, Customer
     from app.models.daily_closing import DailyClosing
     from app.models.transaction import Transaction
     from app.models.transaction_idempotency import TransactionIdempotencyKey
@@ -43,6 +44,22 @@ class User(Base):
         cascade="all, delete-orphan",
     )
     transaction_idempotency_keys: Mapped[list["TransactionIdempotencyKey"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    customers: Mapped[list["Customer"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    credit_sales: Mapped[list["CreditSale"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    credit_repayments: Mapped[list["CreditRepayment"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    credit_idempotency_keys: Mapped[list["CreditIdempotencyKey"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
     )

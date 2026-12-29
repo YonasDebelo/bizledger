@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models.transaction import (
     CASH_MOVEMENT_KINDS,
+    CREDIT_ENTRY_KINDS,
     EntryKind,
     EntryScope,
     PaymentMethod,
@@ -29,6 +30,10 @@ class TransactionNotFoundError(Exception):
 
 class TransactionClassificationError(Exception):
     """Raised when a transaction update has an invalid or conflicting classification combination."""
+
+
+class LinkedCreditTransactionError(Exception):
+    """Raised when ordinary edit/delete targets a transaction linked to customer credit."""
 
 
 class IdempotencyConflictError(Exception):
@@ -128,31 +133,45 @@ def _scoped_query(user_id: int) -> Select[tuple[Transaction]]:
     return select(Transaction).where(Transaction.user_id == user_id)
 
 
-def list_transactions(
-    db: Session,
+def build_filtered_transactions_query(
     *,
     user_id: int,
     business_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
     search: str | None = None,
     entry_scope: EntryScope = EntryScope.ALL,
     entry_kind: EntryKind | None = None,
     tx_type: TransactionType | None = None,
     payment_method: PaymentMethod | None = None,
     digital_only: bool = False,
-    page: int = 1,
-    page_size: int = 8,
-) -> tuple[list[Transaction], int]:
-    """Return paginated transactions and total count strictly scoped to user_id."""
+    include_voided: bool = True,
+) -> Select[tuple[Transaction]]:
+    """Build an owner-scoped SQLAlchemy query shared by paginated listing and CSV export."""
     stmt = _scoped_query(user_id)
 
     if business_date is not None:
         stmt = stmt.where(Transaction.business_date == business_date)
+    else:
+        if start_date is not None:
+            stmt = stmt.where(Transaction.business_date >= start_date)
+        if end_date is not None:
+            stmt = stmt.where(Transaction.business_date <= end_date)
+
+    if not include_voided:
+        stmt = stmt.where(Transaction.status != TransactionStatus.VOIDED.value)
 
     if entry_scope == EntryScope.OPERATING:
-        stmt = stmt.where(Transaction.entry_kind == EntryKind.OPERATING.value)
+        stmt = stmt.where(
+            Transaction.entry_kind.in_([EntryKind.OPERATING.value, EntryKind.CREDIT_SALE.value])
+        )
     elif entry_scope == EntryScope.CASH_MOVEMENT:
         stmt = stmt.where(
             Transaction.entry_kind.in_([kind.value for kind in CASH_MOVEMENT_KINDS])
+        )
+    elif entry_scope == EntryScope.CREDIT:
+        stmt = stmt.where(
+            Transaction.entry_kind.in_([kind.value for kind in CREDIT_ENTRY_KINDS])
         )
 
     if entry_kind is not None:
@@ -179,6 +198,41 @@ def list_transactions(
                 Transaction.category.ilike(pattern, escape="\\"),
             )
         )
+
+    return stmt
+
+
+def list_transactions(
+    db: Session,
+    *,
+    user_id: int,
+    business_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    search: str | None = None,
+    entry_scope: EntryScope = EntryScope.ALL,
+    entry_kind: EntryKind | None = None,
+    tx_type: TransactionType | None = None,
+    payment_method: PaymentMethod | None = None,
+    digital_only: bool = False,
+    include_voided: bool = True,
+    page: int = 1,
+    page_size: int = 8,
+) -> tuple[list[Transaction], int]:
+    """Return paginated transactions and total count strictly scoped to user_id."""
+    stmt = build_filtered_transactions_query(
+        user_id=user_id,
+        business_date=business_date,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+        entry_scope=entry_scope,
+        entry_kind=entry_kind,
+        tx_type=tx_type,
+        payment_method=payment_method,
+        digital_only=digital_only,
+        include_voided=include_voided,
+    )
 
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = db.scalar(count_stmt) or 0
@@ -217,6 +271,11 @@ def create_transaction_with_idempotency(
     Persist a new ledger transaction owned exclusively by user_id, with optional
     durable owner-scoped idempotency protection.
     """
+    if payload.entry_kind in CREDIT_ENTRY_KINDS:
+        raise TransactionClassificationError(
+            "Credit sales and repayments must be created through the Customer credit workflow."
+        )
+
     if idempotency_key is None:
         try:
             ensure_days_open(db, user_id=user_id, business_dates=[payload.business_date])
@@ -348,9 +407,20 @@ def update_transaction(
     if tx is None:
         raise TransactionNotFoundError("Transaction not found.")
 
+    if tx.entry_kind in {kind.value for kind in CREDIT_ENTRY_KINDS}:
+        db.rollback()
+        raise LinkedCreditTransactionError(
+            "Credit sales and repayments cannot be edited here. Use Customer credit to make safe corrections."
+        )
+
     target_entry_kind = (
         payload.entry_kind if payload.entry_kind is not None else EntryKind(tx.entry_kind)
     )
+    if target_entry_kind in CREDIT_ENTRY_KINDS:
+        db.rollback()
+        raise TransactionClassificationError(
+            "Ordinary transactions cannot be reclassified into credit records."
+        )
     if payload.category is not None:
         effective_category = payload.category
     elif target_entry_kind == EntryKind(tx.entry_kind):
@@ -396,6 +466,12 @@ def delete_transaction(db: Session, *, user_id: int, transaction_id: int) -> Non
     )
     if tx is None:
         raise TransactionNotFoundError("Transaction not found.")
+
+    if tx.entry_kind in {kind.value for kind in CREDIT_ENTRY_KINDS}:
+        db.rollback()
+        raise LinkedCreditTransactionError(
+            "Credit sales and repayments cannot be deleted directly. Reverse them from Customer credit to preserve history."
+        )
 
     db.delete(tx)
     try:

@@ -9,9 +9,13 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(", ");
 
+const activeModalStack = [];
+let previousBodyOverflow = null;
+
 /**
  * Provides Escape-key closing, initial focus placement, Tab focus trapping,
- * and focus restoration on close for accessible modal dialogs.
+ * stacked-modal isolation, background scroll locking, and focus restoration
+ * on close for accessible modal dialogs.
  */
 export function useModalAccessibility({
   isOpen,
@@ -26,25 +30,39 @@ export function useModalAccessibility({
   useEffect(() => {
     if (!isOpen) return undefined;
 
+    const modalToken = Symbol("modal");
+    if (activeModalStack.length === 0) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    activeModalStack.push(modalToken);
+
     const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-    const focusTimer = window.requestAnimationFrame(() => {
-      if (initialFocusRef?.current instanceof HTMLElement && !initialFocusRef.current.hasAttribute("disabled")) {
-        initialFocusRef.current.focus();
-        return;
-      }
+    if (
+      initialFocusRef?.current instanceof HTMLElement &&
+      !initialFocusRef.current.hasAttribute("disabled")
+    ) {
+      initialFocusRef.current.focus();
+    } else {
       const container = containerRef?.current;
-      if (!container) return;
-      const focusables = container.querySelectorAll(FOCUSABLE_SELECTOR);
-      if (focusables.length > 0 && focusables[0] instanceof HTMLElement) {
-        focusables[0].focus();
-      } else {
-        container.focus();
+      if (container) {
+        const focusables = container.querySelectorAll(FOCUSABLE_SELECTOR);
+        if (focusables.length > 0 && focusables[0] instanceof HTMLElement) {
+          focusables[0].focus();
+        } else {
+          container.focus();
+        }
       }
-    });
+    }
 
     function handleKeyDown(e) {
+      // Only the topmost modal in a stacked dialog flow should intercept keys.
+      if (activeModalStack[activeModalStack.length - 1] !== modalToken) {
+        return;
+      }
+
       if (e.key === "Escape") {
         if (!disabled && typeof onCloseRef.current === "function") {
           e.preventDefault();
@@ -80,8 +98,15 @@ export function useModalAccessibility({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.cancelAnimationFrame(focusTimer);
       document.removeEventListener("keydown", handleKeyDown);
+      const idx = activeModalStack.lastIndexOf(modalToken);
+      if (idx !== -1) {
+        activeModalStack.splice(idx, 1);
+      }
+      if (activeModalStack.length === 0) {
+        document.body.style.overflow = previousBodyOverflow ?? "";
+        previousBodyOverflow = null;
+      }
       if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === "function") {
         previousFocus.focus();
       }

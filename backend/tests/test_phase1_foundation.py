@@ -17,6 +17,10 @@ def test_models_registered_and_use_numeric_precision() -> None:
         "transactions",
         "transaction_idempotency_keys",
         "daily_closings",
+        "customers",
+        "credit_sales",
+        "credit_repayments",
+        "credit_idempotency_keys",
     }.issubset(table_names)
 
     tx_amount_col = Transaction.__table__.c.amount

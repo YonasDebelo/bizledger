@@ -12,9 +12,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from app.api.routes.analytics import router as analytics_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.closings import router as closings_router
+from app.api.routes.credit import router as credit_router
 from app.api.routes.dashboard import router as dashboard_router
+from app.api.routes.exports import router as exports_router
 from app.api.routes.transactions import router as transactions_router
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
@@ -164,7 +167,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
-        expose_headers=["Idempotency-Replayed"],
+        expose_headers=["Idempotency-Replayed", "Content-Disposition"],
     )
     application.add_middleware(
         TrustedHostMiddleware,
@@ -172,9 +175,12 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         www_redirect=False,
     )
 
+    application.include_router(analytics_router)
     application.include_router(auth_router)
     application.include_router(closings_router)
+    application.include_router(credit_router)
     application.include_router(dashboard_router)
+    application.include_router(exports_router)
     application.include_router(transactions_router)
 
     @application.get("/api/health", tags=["health"])

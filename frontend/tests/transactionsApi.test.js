@@ -294,4 +294,28 @@ describe("transactionsApi client", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it("forwards AbortSignal options from list() to fetch for race-safe filtering", async () => {
+    const prevFetch = globalThis.fetch;
+    const seenSignals = [];
+
+    globalThis.fetch = (_url, init) => {
+      seenSignals.push(init?.signal ?? null);
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [], total: 0, page: 1, page_size: 8, total_pages: 1 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      );
+    };
+
+    try {
+      const controller = new AbortController();
+      await transactionsApi.list({ business_date: "2026-04-01", search: "Teff" }, { signal: controller.signal });
+      assert.equal(seenSignals.length, 1);
+      assert.equal(seenSignals[0], controller.signal);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
 });

@@ -1,34 +1,41 @@
 import { useRef } from "react";
-import { Check, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Printer, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import { useI18n } from "../../context/I18nContext";
 import { useModalAccessibility } from "../../hooks/useModalAccessibility";
-import { formatBusinessDate, formatCurrency } from "../../utils/formatters";
+import { computeCreditPaymentBreakdown } from "../../utils/creditMath";
 
-function DifferenceBadge({ status }) {
+function DifferenceBadge({ status, t }) {
   if (status === "shortfall") {
     return (
-      <span className="inline-flex items-center rounded-md bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
-        Shortfall
+      <span className="inline-flex items-center gap-1 rounded-md border border-red-200/80 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{t("closing.shortfall")}</span>
       </span>
     );
   }
   if (status === "overage") {
     return (
-      <span className="inline-flex items-center rounded-md bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-        Overage
+      <span className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{t("closing.overage")}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center rounded-md bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-      Balanced
+    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+      <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>{t("closing.balanced")}</span>
     </span>
   );
 }
 
 export default function ClosingSummaryModal({ open, closing, onClose, onRequestReopen }) {
   const { user } = useAuth();
+  const { t, formatDate, formatMoney } = useI18n();
+  const formatBusinessDate = formatDate;
+  const formatCurrency = formatMoney;
   const navigate = useNavigate();
   const containerRef = useRef(null);
   const backBtnRef = useRef(null);
@@ -68,7 +75,7 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
             </div>
             <div>
               <h2 id="closing-summary-title" className="text-lg font-bold text-slate-900">
-                Business day closed
+                {t("closing.summaryModalTitle")}
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
                 {formatBusinessDate(closing.business_date)}
@@ -80,7 +87,7 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
 
           <button
             type="button"
-            aria-label="Close summary"
+            aria-label={t("closing.closeSummaryAria")}
             onClick={onClose}
             className="text-slate-500 hover:text-slate-700 p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
           >
@@ -90,17 +97,33 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
 
         <dl className="space-y-2.5 text-sm">
           <div className="flex items-center justify-between">
-            <dt className="text-slate-600">Opening cash</dt>
+            <dt className="text-slate-600">{t("closing.openingCash")}</dt>
             <dd className="font-medium text-slate-900">{formatCurrency(closing.opening_cash)}</dd>
           </div>
           <div className="flex items-center justify-between">
-            <dt className="text-slate-600">Cash income</dt>
+            <dt className="text-slate-600">{t("closing.cashIncome")}</dt>
             <dd className="font-medium text-emerald-700">
               + {formatCurrency(closing.cash_income)}
             </dd>
           </div>
+          {!/^0+(?:\.0+)?$/.test(String(closing.credit_initial_cash ?? "0.00")) && (
+            <div className="flex items-center justify-between">
+              <dt className="text-slate-600">{t("closing.creditInitialCash")}</dt>
+              <dd className="font-medium text-emerald-700">
+                + {formatCurrency(closing.credit_initial_cash)}
+              </dd>
+            </div>
+          )}
+          {!/^0+(?:\.0+)?$/.test(String(closing.credit_repayments_cash ?? "0.00")) && (
+            <div className="flex items-center justify-between">
+              <dt className="text-slate-600">{t("closing.creditRepaymentsCash")}</dt>
+              <dd className="font-medium text-emerald-700">
+                + {formatCurrency(closing.credit_repayments_cash)}
+              </dd>
+            </div>
+          )}
           <div className="flex items-center justify-between">
-            <dt className="text-slate-600">Cash expenses</dt>
+            <dt className="text-slate-600">{t("closing.cashExpenses")}</dt>
             <dd className="font-medium text-red-600">
               − {formatCurrency(closing.cash_expenses)}
             </dd>
@@ -119,25 +142,25 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
               <>
                 {isNonZero(bw) && (
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Bank withdrawals</dt>
+                    <dt className="text-slate-600">{t("closing.bankWithdrawals")}</dt>
                     <dd className="font-medium text-teal-700">+ {formatCurrency(bw)}</dd>
                   </div>
                 )}
                 {isNonZero(oc) && (
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Owner contributions</dt>
+                    <dt className="text-slate-600">{t("closing.ownerContributions")}</dt>
                     <dd className="font-medium text-teal-700">+ {formatCurrency(oc)}</dd>
                   </div>
                 )}
                 {isNonZero(bd) && (
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Bank deposits</dt>
+                    <dt className="text-slate-600">{t("closing.bankDeposits")}</dt>
                     <dd className="font-medium text-amber-800">− {formatCurrency(bd)}</dd>
                   </div>
                 )}
                 {isNonZero(ow) && (
                   <div className="flex items-center justify-between">
-                    <dt className="text-slate-600">Personal withdrawals</dt>
+                    <dt className="text-slate-600">{t("closing.ownerWithdrawals")}</dt>
                     <dd className="font-medium text-amber-800">− {formatCurrency(ow)}</dd>
                   </div>
                 )}
@@ -146,28 +169,28 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
           })()}
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-            <dt className="font-semibold text-slate-900">Expected cash</dt>
+            <dt className="font-semibold text-slate-900">{t("closing.expectedCash")}</dt>
             <dd className="font-bold text-slate-900">{formatCurrency(closing.expected_cash)}</dd>
           </div>
           <div className="flex items-center justify-between">
-            <dt className="font-semibold text-slate-900">Counted cash</dt>
+            <dt className="font-semibold text-slate-900">{t("closing.countedPhysicalCash")}</dt>
             <dd className="font-bold text-slate-900">{formatCurrency(closing.counted_cash)}</dd>
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-            <dt className="font-semibold text-slate-900">Difference</dt>
+            <dt className="font-semibold text-slate-900">{t("closing.difference")}</dt>
             <dd className="flex items-center gap-2">
-              <DifferenceBadge status={closing.difference_status} />
+              <DifferenceBadge status={closing.difference_status} t={t} />
               <span
-                className={`text-base font-bold ${
+                className={`text-base font-bold tabular-nums ${
                   isShortfall
                     ? "text-red-600"
                     : isOverage
-                      ? "text-emerald-700"
+                      ? "text-amber-800"
                       : "text-slate-900"
                 }`}
               >
-                {formatCurrency(closing.difference)}
+                {formatCurrency(closing.difference, { signed: true })}
               </span>
             </dd>
           </div>
@@ -175,23 +198,50 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
 
         <div className="rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-2.5 text-xs text-brand-navy space-y-1">
           <p className="font-medium">
-            Digital payments (not in drawer): {formatCurrency(closing.digital_income)} received,{" "}
-            {formatCurrency(closing.digital_expenses)} paid.
+            {t("closing.digitalInfoBody", {
+              cardIn: formatCurrency(closing.card_income),
+              cardOut: formatCurrency(closing.card_expenses),
+              momoIn: formatCurrency(closing.mobile_money_income),
+              momoOut: formatCurrency(closing.mobile_money_expenses),
+            })}
           </p>
-          <p className="text-slate-600">
-            Card: {formatCurrency(closing.card_income)} in / {formatCurrency(closing.card_expenses)}{" "}
-            out · Mobile Money: {formatCurrency(closing.mobile_money_income)} in /{" "}
-            {formatCurrency(closing.mobile_money_expenses)} out
-          </p>
+          {closing.credit_metrics_available === false ? (
+            <p className="text-slate-600 italic">{t("closing.legacySnapshotNote")}</p>
+          ) : (() => {
+            const cb = computeCreditPaymentBreakdown(closing);
+            return (
+              <p className="text-slate-600">
+                {t("closing.creditInfoLine", {
+                  issued: formatCurrency(cb.issued),
+                  paidAtSale: formatCurrency(cb.paidAtSale),
+                  unpaid: formatCurrency(cb.unpaidAtSale),
+                  repaid: formatCurrency(cb.totalPayments),
+                  laterRepaid: formatCurrency(cb.laterRepayments),
+                  cashRepaid: formatCurrency(cb.cashRepaid),
+                  digitalRepaid: formatCurrency(cb.digitalRepaid),
+                  date: formatBusinessDate(closing.business_date),
+                  outstanding: formatCurrency(closing.outstanding_credit_as_of_date ?? "0.00"),
+                })}
+              </p>
+            );
+          })()}
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 pt-1">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors inline-flex items-center gap-1.5"
+          >
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            <span>{t("common.print")}</span>
+          </button>
           <button
             type="button"
             onClick={onRequestReopen}
             className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
           >
-            Reopen day
+            {t("closing.reopenDay")}
           </button>
           <button
             ref={backBtnRef}
@@ -202,7 +252,7 @@ export default function ClosingSummaryModal({ open, closing, onClose, onRequestR
             }}
             className="rounded-xl bg-brand-blue hover:bg-brand-blueHover px-5 py-2.5 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors"
           >
-            Back to dashboard
+            {t("closing.backToDashboard")}
           </button>
         </div>
       </div>

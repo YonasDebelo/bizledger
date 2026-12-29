@@ -187,4 +187,31 @@ describe("transactionClassification", () => {
       true
     );
   });
+
+  it("preserves user-entered expense description when switching to bank deposit without leaking operating category or payment", () => {
+    const preservedDescription = resolveNextMovementDescription("Delivery fuel", ENTRY_KINDS.BANK_DEPOSIT);
+    assert.equal(preservedDescription, "Delivery fuel");
+
+    const payload = buildClassificationPayload({
+      entryMode: "cash_movement",
+      movementKind: ENTRY_KINDS.BANK_DEPOSIT,
+      amount: "1200.00",
+      description: preservedDescription,
+      category: "Transport",
+      payment_method: "card",
+      business_date: "2026-04-01",
+      transaction_time: "11:15:00",
+    });
+
+    assert.deepEqual(payload, {
+      entry_kind: "bank_deposit",
+      type: "cash_out",
+      amount: "1200.00",
+      description: "Delivery fuel",
+      category: "Cash movement",
+      payment_method: "cash",
+      business_date: "2026-04-01",
+      transaction_time: "11:15:00",
+    });
+  });
 });

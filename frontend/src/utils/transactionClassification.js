@@ -9,7 +9,14 @@ export const ENTRY_KINDS = Object.freeze({
   BANK_WITHDRAWAL: "bank_withdrawal",
   OWNER_WITHDRAWAL: "owner_withdrawal",
   OWNER_CONTRIBUTION: "owner_contribution",
+  CREDIT_SALE: "credit_sale",
+  CREDIT_REPAYMENT: "credit_repayment",
 });
+
+export const CREDIT_ENTRY_KINDS = Object.freeze([
+  ENTRY_KINDS.CREDIT_SALE,
+  ENTRY_KINDS.CREDIT_REPAYMENT,
+]);
 
 export const CASH_MOVEMENT_KINDS = Object.freeze([
   ENTRY_KINDS.BANK_WITHDRAWAL,
@@ -104,14 +111,22 @@ export function isCashMovementKind(entryKind) {
   return typeof entryKind === "string" && Boolean(MOVEMENT_BY_KIND[entryKind]);
 }
 
+export function isCreditEntryKind(entryKind) {
+  return entryKind === ENTRY_KINDS.CREDIT_SALE || entryKind === ENTRY_KINDS.CREDIT_REPAYMENT;
+}
+
 /**
- * Return whether an entry_kind string is valid (operating or one of the 4 cash movements).
+ * Return whether an entry_kind string is valid.
  *
  * @param {unknown} entryKind
  * @returns {boolean}
  */
 export function isValidEntryKind(entryKind) {
-  return entryKind === ENTRY_KINDS.OPERATING || isCashMovementKind(entryKind);
+  return (
+    entryKind === ENTRY_KINDS.OPERATING ||
+    isCashMovementKind(entryKind) ||
+    isCreditEntryKind(entryKind)
+  );
 }
 
 /**
@@ -132,6 +147,41 @@ export function resolveTransactionClassification(tx) {
         ? ENTRY_KINDS.OPERATING
         : null
       : rawKind;
+
+  if (resolvedKind === ENTRY_KINDS.CREDIT_SALE && rawType === "income") {
+    return {
+      isUnknown: false,
+      isOperating: true,
+      isCashMovement: false,
+      isCredit: true,
+      entryKind: ENTRY_KINDS.CREDIT_SALE,
+      type: "income",
+      label: "Credit sale (Dubé)",
+      shortLabel: "Credit sale",
+      drawerImpact: "none",
+      sign: 1,
+      signPrefix: "+",
+      tone: "credit_sale",
+    };
+  }
+
+  if (resolvedKind === ENTRY_KINDS.CREDIT_REPAYMENT && rawType === "collection") {
+    const isCash = tx?.payment_method === "cash";
+    return {
+      isUnknown: false,
+      isOperating: false,
+      isCashMovement: false,
+      isCredit: true,
+      entryKind: ENTRY_KINDS.CREDIT_REPAYMENT,
+      type: "collection",
+      label: "Credit repayment",
+      shortLabel: "Repayment",
+      drawerImpact: isCash ? "in" : "none",
+      sign: 1,
+      signPrefix: "+",
+      tone: "credit_repayment",
+    };
+  }
 
   if (resolvedKind === ENTRY_KINDS.OPERATING) {
     if (rawType === "income") {
@@ -329,15 +379,21 @@ export function isValidClassificationPayload(data) {
     data.id === null ||
     typeof data.business_date !== "string" ||
     data.business_date.length === 0 ||
-    typeof data.amount !== "string" ||
-    typeof data.payment_method !== "string"
+    typeof data.amount !== "string"
   ) {
     return false;
   }
   const cls = resolveTransactionClassification(data);
   if (cls.isUnknown) return false;
+  if (cls.entryKind === ENTRY_KINDS.CREDIT_SALE) {
+    return data.payment_method === null || data.payment_method === undefined;
+  }
+  if (typeof data.payment_method !== "string") return false;
   if (cls.isCashMovement && data.payment_method !== "cash") return false;
-  if (cls.isOperating && !["cash", "card", "mobile_money"].includes(data.payment_method)) {
+  if (
+    (cls.isOperating || cls.entryKind === ENTRY_KINDS.CREDIT_REPAYMENT) &&
+    !["cash", "card", "mobile_money"].includes(data.payment_method)
+  ) {
     return false;
   }
   return true;

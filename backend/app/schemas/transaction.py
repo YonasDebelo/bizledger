@@ -114,8 +114,12 @@ class TransactionResponse(BaseModel):
     amount: Decimal
     description: str
     category: str
-    payment_method: PaymentMethod
+    payment_method: PaymentMethod | None
     status: TransactionStatus
+    credit_sale_id: int | None = None
+    credit_repayment_id: int | None = None
+    customer_id: int | None = None
+    customer_name: str | None = None
     created_at: datetime
     updated_at: datetime
 

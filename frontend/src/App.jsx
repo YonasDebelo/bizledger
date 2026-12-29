@@ -2,7 +2,11 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DateProvider } from "./context/DateContext";
+import { I18nProvider } from "./context/I18nContext";
+import AnalyticsPage from "./pages/AnalyticsPage";
 import AuthPage from "./pages/AuthPage";
+import CustomerCreditPage from "./pages/CustomerCreditPage";
+import CustomerDetailPage from "./pages/CustomerDetailPage";
 import DailyClosingPage from "./pages/DailyClosingPage";
 import DashboardPage from "./pages/DashboardPage";
 import TransactionsPage from "./pages/TransactionsPage";
@@ -47,6 +51,30 @@ function AppContent() {
           }
         />
         <Route
+          path="/credit"
+          element={
+            <ProtectedRoute>
+              <CustomerCreditPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/credit/:customerId"
+          element={
+            <ProtectedRoute>
+              <CustomerDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/analytics"
+          element={
+            <ProtectedRoute>
+              <AnalyticsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/closing"
           element={
             <ProtectedRoute>
@@ -63,9 +91,11 @@ function AppContent() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <AppContent />
-      </AuthProvider>
+      <I18nProvider>
+        <AuthProvider>
+          <AppContent />
+        </AuthProvider>
+      </I18nProvider>
     </BrowserRouter>
   );
 }

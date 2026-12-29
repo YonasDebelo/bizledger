@@ -82,21 +82,41 @@ export function computeExpectedCashPreview(
   openingInput,
   cashIncomeStr,
   cashExpensesStr,
-  netCashMovementsStr = "0.00"
+  netCashMovementsStr = "0.00",
+  creditCashInStr = "0.00"
 ) {
   const openingMinor = toNonNegativeMinorUnits(openingInput);
   const incomeMinor = toSignedMinorUnits(cashIncomeStr);
   const expensesMinor = toSignedMinorUnits(cashExpensesStr);
   const movementMinor = toSignedMinorUnits(netCashMovementsStr ?? "0.00");
+  const creditCashMinor = toSignedMinorUnits(creditCashInStr ?? "0.00");
   if (
     openingMinor === null ||
     incomeMinor === null ||
     expensesMinor === null ||
-    movementMinor === null
+    movementMinor === null ||
+    creditCashMinor === null
   ) {
     return null;
   }
-  return formatMinorUnits(openingMinor + incomeMinor - expensesMinor + movementMinor);
+  return formatMinorUnits(
+    openingMinor + incomeMinor + creditCashMinor - expensesMinor + movementMinor
+  );
+}
+
+/**
+ * Sum physical cash received from customer credit (immediate cash payments + subsequent cash repayments)
+ * using exact BigInt minor units.
+ *
+ * @param {object | null | undefined} closing
+ * @returns {string | null}
+ */
+export function computeCreditCashReceivedPreview(closing) {
+  if (!closing) return "0.00";
+  const initCash = toSignedMinorUnits(closing.credit_initial_cash ?? "0.00");
+  const repayCash = toSignedMinorUnits(closing.credit_repayments_cash ?? "0.00");
+  if (initCash === null || repayCash === null) return null;
+  return formatMinorUnits(initCash + repayCash);
 }
 
 /**
@@ -169,13 +189,15 @@ export function computeClosingPreview({
     editingOpening || closing.opening_cash === null ? openingInput : closing.opening_cash;
 
   const netCashMovements = computeNetCashMovementsPreview(closing);
+  const creditCashIn = computeCreditCashReceivedPreview(closing);
   const expectedCash =
-    netCashMovements !== null
+    netCashMovements !== null && creditCashIn !== null
       ? computeExpectedCashPreview(
           activeOpeningInput,
           closing.cash_income,
           closing.cash_expenses,
-          netCashMovements
+          netCashMovements,
+          creditCashIn
         )
       : null;
 

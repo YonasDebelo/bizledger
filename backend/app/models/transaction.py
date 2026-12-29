@@ -4,7 +4,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, Time, func
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, Time, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -19,12 +19,15 @@ class EntryKind(StrEnum):
     BANK_WITHDRAWAL = "bank_withdrawal"
     OWNER_WITHDRAWAL = "owner_withdrawal"
     OWNER_CONTRIBUTION = "owner_contribution"
+    CREDIT_SALE = "credit_sale"
+    CREDIT_REPAYMENT = "credit_repayment"
 
 
 class EntryScope(StrEnum):
     ALL = "all"
     OPERATING = "operating"
     CASH_MOVEMENT = "cash_movement"
+    CREDIT = "credit"
 
 
 class TransactionType(StrEnum):
@@ -32,6 +35,7 @@ class TransactionType(StrEnum):
     EXPENSE = "expense"
     CASH_IN = "cash_in"
     CASH_OUT = "cash_out"
+    COLLECTION = "collection"
 
 
 class PaymentMethod(StrEnum):
@@ -44,6 +48,7 @@ class TransactionStatus(StrEnum):
     COMPLETED = "Completed"
     PENDING = "Pending"
     FAILED = "Failed"
+    VOIDED = "Voided"
 
 
 @dataclass(frozen=True)
@@ -107,6 +112,26 @@ CLASSIFICATION_RULES: dict[EntryKind, ClassificationRule] = {
         default_category="Cash movement",
         is_operating=False,
     ),
+    EntryKind.CREDIT_SALE: ClassificationRule(
+        entry_kind=EntryKind.CREDIT_SALE,
+        allowed_types=frozenset({TransactionType.INCOME}),
+        derived_type=TransactionType.INCOME,
+        allowed_payment_methods=frozenset(),
+        default_payment_method=None,
+        default_category="Sales",
+        is_operating=True,
+    ),
+    EntryKind.CREDIT_REPAYMENT: ClassificationRule(
+        entry_kind=EntryKind.CREDIT_REPAYMENT,
+        allowed_types=frozenset({TransactionType.COLLECTION}),
+        derived_type=TransactionType.COLLECTION,
+        allowed_payment_methods=frozenset(
+            {PaymentMethod.CASH, PaymentMethod.CARD, PaymentMethod.MOBILE_MONEY}
+        ),
+        default_payment_method=None,
+        default_category="Credit repayment",
+        is_operating=False,
+    ),
 }
 
 CASH_MOVEMENT_KINDS: tuple[EntryKind, ...] = (
@@ -116,6 +141,11 @@ CASH_MOVEMENT_KINDS: tuple[EntryKind, ...] = (
     EntryKind.OWNER_CONTRIBUTION,
 )
 
+CREDIT_ENTRY_KINDS: tuple[EntryKind, ...] = (
+    EntryKind.CREDIT_SALE,
+    EntryKind.CREDIT_REPAYMENT,
+)
+
 
 def resolve_classification_fields(
     *,
@@ -123,7 +153,7 @@ def resolve_classification_fields(
     tx_type: TransactionType | None,
     payment_method: PaymentMethod | None,
     category: str | None,
-) -> tuple[TransactionType, PaymentMethod, str]:
+) -> tuple[TransactionType, PaymentMethod | None, str]:
     """
     Validate and normalize (type, payment_method, category) for a given entry_kind using the
     centralized CLASSIFICATION_RULES mapping. Raises ValueError on contradictory combinations.
@@ -143,9 +173,13 @@ def resolve_classification_fields(
     else:
         resolved_type = tx_type
 
-    if payment_method is None:
+    if entry_kind == EntryKind.CREDIT_SALE:
+        if payment_method is not None:
+            raise ValueError("Credit sales cannot have a physical payment method on the receivable row.")
+        resolved_method: PaymentMethod | None = None
+    elif payment_method is None:
         if rule.default_payment_method is None:
-            raise ValueError("Payment method is required for operating entries.")
+            raise ValueError(f"Payment method is required for '{entry_kind.value}' entries.")
         resolved_method = rule.default_payment_method
     elif payment_method not in rule.allowed_payment_methods:
         allowed_methods = ", ".join(sorted(m.value for m in rule.allowed_payment_methods))
@@ -172,28 +206,31 @@ class Transaction(Base):
 
     __tablename__ = "transactions"
     __table_args__ = (
+        UniqueConstraint("id", "user_id", name="uq_transactions_id_user"),
         Index("ix_transactions_user_business_date", "user_id", "business_date"),
         CheckConstraint("amount > 0", name="ck_transactions_amount_positive"),
         CheckConstraint(
-            "entry_kind IN ('operating', 'bank_deposit', 'bank_withdrawal', 'owner_withdrawal', 'owner_contribution')",
+            "entry_kind IN ('operating', 'bank_deposit', 'bank_withdrawal', 'owner_withdrawal', 'owner_contribution', 'credit_sale', 'credit_repayment')",
             name="ck_transactions_entry_kind_valid",
         ),
         CheckConstraint(
-            "type IN ('income', 'expense', 'cash_in', 'cash_out')",
+            "type IN ('income', 'expense', 'cash_in', 'cash_out', 'collection')",
             name="ck_transactions_type_valid",
         ),
         CheckConstraint(
-            "(entry_kind = 'operating' AND type IN ('income', 'expense')) OR "
+            "(entry_kind = 'operating' AND type IN ('income', 'expense') AND payment_method IN ('cash', 'card', 'mobile_money')) OR "
             "(entry_kind IN ('bank_withdrawal', 'owner_contribution') AND type = 'cash_in' AND payment_method = 'cash') OR "
-            "(entry_kind IN ('bank_deposit', 'owner_withdrawal') AND type = 'cash_out' AND payment_method = 'cash')",
+            "(entry_kind IN ('bank_deposit', 'owner_withdrawal') AND type = 'cash_out' AND payment_method = 'cash') OR "
+            "(entry_kind = 'credit_sale' AND type = 'income' AND payment_method IS NULL) OR "
+            "(entry_kind = 'credit_repayment' AND type = 'collection' AND payment_method IN ('cash', 'card', 'mobile_money'))",
             name="ck_transactions_classification_rules",
         ),
         CheckConstraint(
-            "payment_method IN ('cash', 'card', 'mobile_money')",
+            "payment_method IS NULL OR payment_method IN ('cash', 'card', 'mobile_money')",
             name="ck_transactions_payment_method_valid",
         ),
         CheckConstraint(
-            "status IN ('Completed', 'Pending', 'Failed')",
+            "status IN ('Completed', 'Pending', 'Failed', 'Voided')",
             name="ck_transactions_status_valid",
         ),
     )
@@ -216,7 +253,7 @@ class Transaction(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     category: Mapped[str] = mapped_column(String(80), nullable=False)
-    payment_method: Mapped[str] = mapped_column(String(30), nullable=False)
+    payment_method: Mapped[str | None] = mapped_column(String(30), nullable=True)
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

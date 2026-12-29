@@ -1,355 +1,173 @@
-# BizLedger
+# BizLedger V1.0 (RC-1)
 
-**Daily financial ledger and cash-drawer reconciliation web application for small retail businesses.**
+**Commercial-oriented bookkeeping, customer credit (Dubé), and cash-drawer reconciliation web application for Ethiopian small-business owners.**
 
-BizLedger separates physical cash flow from digital payment channels (`Card` and `Mobile Money`), preserves monetary precision end-to-end with PostgreSQL `NUMERIC(12,2)` and Python `Decimal`, and enforces atomic, concurrency-safe daily cash closings.
-
----
-
-## Project Overview & Problem Statement
-
-Small retail stores commonly track sales and expenses across cash, cards, and mobile wallets in spreadsheets or paper notebooks, making end-of-day drawer reconciliation error-prone:
-
-- Mixing card/mobile transfers with drawer cash makes expected physical cash unclear.
-- Floating-point rounding introduces cent drift across daily totals.
-- Uncontrolled edits to past days silently break subsequent opening cash balances.
-
-BizLedger addresses these failure modes with a structured daily workflow: record transactions by explicit business date (`YYYY-MM-DD`), query server-computed totals per payment channel, reconcile physical cash against an expected balance, and close business days through atomic database transactions, storing the latest closing snapshot and preventing modifications until the day is reopened while preserving explicit reopening for corrections.
+BizLedger helps merchants record daily income and expenses quickly, separate physical drawer cash from digital payments (`Card` and `Mobile Money`), manage non-cash drawer transfers (`Bank deposits`, `Bank withdrawals`, `Owner contributions`, `Personal withdrawals`), track customer credit sales (**Dubé**) and partial/full repayments without double-counting revenue, analyze performance over 7-day and 30-day windows, export safe CSV spreadsheets, print A4 closing summaries, and work in **English**, **Amharic (አማርኛ)**, or **Afaan Oromoo**.
 
 ---
 
-## Key Features
+## Intended Customer & Product Principles
 
-- **Authenticated store-owner workspaces**: Account registration, login with optional persistent session (`Remember me`), session restoration via `/api/auth/me`, and cookie-clearing logout.
-- **Transaction ledger CRUD**: Create, list, view details, edit, and delete `income` or `expense` entries across `Cash`, `Card`, and `Mobile Money` with category tags (`Sales`, `Supplies`, `Expenses`, `Utilities`, `Transport`, `Other`), text search, type/payment filters, and pagination.
-- **Authoritative daily dashboard**: Server-computed KPI totals (`Total income`, `Total expenses`, `Net movement`, `Expected cash`), channel breakdowns, reconciliation banner, and the 5 most recent completed transactions for the selected business date.
-- **Physical cash reconciliation & day locking**:
-  - Expected cash formula isolating physical drawer cash from card and mobile-money settlements.
-  - Opening-balance carry-forward from the most recent prior closed business day (skipping empty calendar days, while refusing to silently carry forward from an unclosed prior day).
-  - Live `BigInt` minor-unit difference preview (`Balanced`, `Overage`, or `Shortfall`) while typing counted cash.
-  - Atomic day closing storing latest-closing snapshots (`*_snapshot`, `closed_at`) and locking transaction/opening/count mutations (`HTTP 409 Conflict`).
-  - Explicit reopening that unlocks the day, clears the active snapshot, and warns (without blocking) if a reopened prior day's updated counted cash diverges from a later day's saved opening balance.
-- **Responsive & accessible UI**: Desktop sidebar + mobile bottom navigation, `Escape`-to-close and focus-trapped modals (`useModalAccessibility`), `aria-invalid`/`role="alert"` validation feedback, and `ETB` currency formatting.
+Built for Ethiopian small-business owners with limited accounting knowledge using an ordinary smartphone or desktop computer:
+
+- **Financial accuracy**: Fixed-precision PostgreSQL `NUMERIC(12,2)` / `NUMERIC(14,2)`, Python `Decimal`, and frontend `BigInt` minor-unit previews — zero floating-point drift.
+- **Clarity & trust**: Separates operating income earned, money actually collected, physical drawer cash, outstanding receivables, and non-operating cash movements.
+- **Reliability**: Owner-scoped UUIDv4 idempotency keys, deterministic row-level locking, atomic closing snapshots, explicit reopening, and safe lost-response retry recovery.
+- **Offline-friendly accessibility**: Keyboard-navigable, responsive down to `320 × 568`, WCAG-conscious contrast/focus states, zero external font/translation CDNs, and Ethiopic system-font fallback (`Noto Sans Ethiopic`).
 
 ---
 
-## Application Screenshots
-Browser captures were taken at 1440 × 900 desktop and 390 × 844 mobile viewports. Images are normalized for README presentation.
+## Supported V1.0 Functionality
 
-*Captures shown below use fictional store data (`Bole General Store`) in Ethiopian Birr (`ETB`).*
-
-### Desktop Views (`1440 × 900` viewport)
-
-![BizLedger desktop dashboard showing KPIs, daily reconciliation banner, and payment-method summary](docs/screenshots/dashboard-desktop.png)
-*Dashboard (`/`): KPI totals, horizontal drawer reconciliation summary, and payment channel breakdown.*
-
-![BizLedger desktop transactions ledger showing filters, badges, and pagination](docs/screenshots/transactions-desktop.png)
-*Transactions (`/transactions`): Search, filter chips, payment-method badges, and row actions.*
-
-![BizLedger desktop daily closing card showing expected cash, counted cash input, and ETB 50 overage](docs/screenshots/daily-closing-desktop.png)
-*Daily Closing (`/closing`, open state): Expected vs. counted cash, ETB 50.00 overage badge, and digital-payment exclusion callout.*
-
-![BizLedger closing summary modal confirming closed business day and digital channel totals](docs/screenshots/closing-summary.png)
-*Closing Summary Modal: Closed-day snapshot confirmation with drawer difference and digital totals.*
-
-### Mobile Responsive Views (`390 × 844` viewport)
-
-| Mobile Dashboard | Mobile Transactions | Mobile Daily Closing |
-| :---: | :---: | :---: |
-| ![BizLedger mobile dashboard](docs/screenshots/dashboard-mobile.png) | ![BizLedger mobile transactions list](docs/screenshots/transactions-mobile.png) | ![BizLedger mobile daily closing](docs/screenshots/daily-closing-mobile.png) |
+- **Authentication & isolation**: Registration, login (`Remember me`), session restoration, logout, Argon2 hashing, `HttpOnly` JWT cookies, HMAC-SHA256 double-submit CSRF, strict `Origin`/`Referer` checks, Redis-backed auth throttling in production, and strict per-owner data isolation.
+- **Dashboard (`/`)**: Daily operating KPIs (`Total income`, `Total expenses`, `Net operating movement`, `Expected drawer cash`), fast transaction entry (`Save & add another`), compact credit & performance snapshot, reconciliation status banner, payment channel summary, and recent ledger entries.
+- **Transactions (`/transactions`)**: Search (literal wildcard-safe), filter (`All`, `Income`, `Expenses`, `Cash movements`, `Credit (Dubé)`, payment methods, cash-movement subtypes), stable pagination, safe details/edit/delete (linked credit entries protected from silent deletion), and **Export CSV** across all matching pages.
+- **Customer credit — Dubé (`/credit`, `/credit/:customerId`)**: Customer CRUD and search, fully unpaid or partially paid credit sales integrated into the shared `Add transaction` modal, multiple partial/full repayments (cash, card, mobile money), overdue indicators, historical `as-of` vs. current balances, controlled reversals (`Voided`/`Reversed` preserving history), and durable idempotency with concurrency-safe overpayment prevention.
+- **Reports & insights (`/analytics`)**: Server-aggregated comparisons vs. previous calendar day and vs. average of previous up to 7 **closed** business days (excluding selected day, sample size shown), 7-day and 30-day rolling summaries, honest unavailable states for zero/negative/missing/insufficient baselines, provisional open-day labels, accessible SVG trend chart, and toggleable data table.
+- **Daily closing & print (`/closing`)**: Opening cash provenance & carry-forward, mismatch advisories, live reconciliation preview (`Balanced`, `Overage`, `Shortfall`, preserving negative expected cash), atomic day locking (`HTTP 409`), explicit reopening, backward-compatible legacy snapshots, and monochrome-safe A4 `@media print` closing summaries (closed snapshot or clearly labeled provisional preview).
+- **Multilingual support (`en`, `am`, `om`)**: Accessible language switcher before and after authentication, `localStorage` persistence, `<html lang>` sync, English fallback, and automated key/interpolation parity tests. *(Note: Amharic and Afaan Oromoo translations are machine-assisted drafts pending native-speaker linguistic review.)*
 
 ---
 
-## Technology Stack
-
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend** | React 19 (`^19.0.0`), React Router 7 (`^7.1.0`), Vite 6 (`^6.0.7`), Tailwind CSS 3 (`^3.4.17`), `lucide-react` |
-| **Backend** | Python `>=3.11`, FastAPI (`>=0.115.0,<1.0.0`), Uvicorn (`>=0.32.0,<1.0.0`), Pydantic Settings (`>=2.6.0,<3.0.0`), `uv` |
-| **Database & ORM** | PostgreSQL 16 (`postgres:16-alpine`), SQLAlchemy 2.0 (`>=2.0.36,<3.0.0`), Alembic (`>=1.14.0,<2.0.0`), `psycopg[binary]` |
-| **Auth & Security** | `pwdlib[argon2]`, `PyJWT` (`>=2.10.0,<3.0.0`), `HttpOnly` JWT cookies, HMAC-SHA256 double-submit CSRF, `redis` (`redis.asyncio`) rate limiting, `ProxyHeadersMiddleware` / `TrustedHostMiddleware` / security headers |
-| **Testing** | `pytest` + `httpx` (backend against PostgreSQL), Node.js built-in test runner `node --test` (frontend helpers/clients) |
-
----
-
-## System Architecture
-
-BizLedger uses a layered REST architecture where the React frontend manages UI state (`AuthContext`, `DateContext`) and relies on FastAPI + PostgreSQL as the financial source of truth. During local development only, Vite's dev server proxies `/api` requests to `http://127.0.0.1:8000` ([vite.config.js](frontend/vite.config.js)) so session and CSRF cookies operate on the same origin; that dev proxy is not part of a production deployment architecture.
+## Architecture Overview
 
 ```mermaid
 flowchart LR
-    Frontend["React Frontend - React 19, Vite, Tailwind"]
-    API["FastAPI API - Routes with JWT, Origin, CSRF, and DB Deps"]
-    Services["Service Layer - auth, transaction, ledger, closing"]
-    ORM["SQLAlchemy ORM Layer - User, Transaction, DailyClosing"]
-    DB["PostgreSQL 16 - NUMERIC(12,2), CHECK constraints, FOR UPDATE"]
+    UI["React 19 + Vite + Tailwind CSS<br/>(AuthContext, DateContext, I18nContext)"]
+    API["FastAPI Routes<br/>auth, transactions, dashboard, closings,<br/>credit, analytics, exports"]
+    SVC["Service Layer<br/>ledger, transaction, closing,<br/>credit, analytics, export, auth"]
+    DB["PostgreSQL 16<br/>NUMERIC(12,2)/(14,2), CHECKs,<br/>composite owner FKs, FOR UPDATE"]
+    REDIS["Redis 7 (optional dev / mandatory prod)<br/>Auth rate limiting"]
 
-    Frontend -->|"Local dev only: Vite /api proxy -> 127.0.0.1:8000"| API
-    API --> Services
-    Services --> ORM
-    ORM --> DB
+    UI -->|"Same-origin /api (Vite proxy in dev;<br/>Nginx HTTPS in prod)"| API
+    API --> SVC
+    SVC --> DB
+    API --> REDIS
+```
+
+### Database Entity Relationships
+
+```mermaid
+erDiagram
+    USERS ||--o{ TRANSACTIONS : owns
+    USERS ||--o{ DAILY_CLOSINGS : owns
+    USERS ||--o{ TRANSACTION_IDEMPOTENCY_KEYS : owns
+    USERS ||--o{ CUSTOMERS : owns
+    USERS ||--o{ CREDIT_SALES : owns
+    USERS ||--o{ CREDIT_REPAYMENTS : owns
+    USERS ||--o{ CREDIT_IDEMPOTENCY_KEYS : owns
+
+    CUSTOMERS ||--o{ CREDIT_SALES : has
+    TRANSACTIONS ||--o| CREDIT_SALES : "single authoritative sale amount"
+    CREDIT_SALES ||--o{ CREDIT_REPAYMENTS : receives
+    TRANSACTIONS ||--o| CREDIT_REPAYMENTS : "single authoritative collection"
+    TRANSACTIONS ||--o{ TRANSACTION_IDEMPOTENCY_KEYS : tracks
+    CREDIT_SALES ||--o{ CREDIT_IDEMPOTENCY_KEYS : tracks
+    CREDIT_REPAYMENTS ||--o{ CREDIT_IDEMPOTENCY_KEYS : tracks
 ```
 
 ---
 
-## Core Engineering Decisions
+## Mandatory Financial & Credit Accounting Rules
 
-1. **End-to-End Fixed-Precision Decimal Arithmetic**
-   - Monetary columns use PostgreSQL `NUMERIC(12,2)` rather than binary floats.
-   - Aggregation runs inside PostgreSQL (`SUM(CASE ...)`) and every computed or loaded monetary value is normalized in Python via `quantize_money` (`dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)` in [ledger_service.py](backend/app/services/ledger_service.py)), while Pydantic input validators reject non-finite or `> 2`-decimal inputs (`max_digits=12, decimal_places=2`) and response `@field_serializer` methods emit fixed 2-decimal strings (`f"{value:.2f}"`).
-   - Client currency formatting and live counted-cash previews parse decimal strings directly using `BigInt` minor units and half-up string rounding ([formatters.js](frontend/src/utils/formatters.js), [reconciliationPreview.js](frontend/src/utils/reconciliationPreview.js)).
-
-2. **Per-User Deterministic Row Locking (Serialized Per-User Write Operations)**
-   - Closing a business day, reopening, updating opening/counted cash, and creating/editing/deleting transactions all coordinate through `acquire_user_day_lock` ([closing_service.py](backend/app/services/closing_service.py)) and [transaction_service.py](backend/app/services/transaction_service.py).
-   - Because `SELECT ... FOR UPDATE` cannot lock a `DailyClosing` row before it exists—and editing a transaction's `business_date` touches two dates—write operations first acquire `SELECT ... FOR UPDATE` on the owning `users` row, then lock target `daily_closings` rows in ascending `business_date` order, and (for transaction updates/deletes) lock the target `transactions` row last.
-   - Locking the `users` row first serializes concurrent mutations across even different business dates for the same user, preventing deadlocks on date-move edits and guaranteeing a closing snapshot cannot miss an in-flight transaction; after acquiring locks, open/closed status is re-checked so mutations against a newly closed day fail with `409 Conflict`.
-
-3. **Explicit Opening Balance Provenance & Non-Blocking Discrepancy Advisory**
-   - Unpersisted days resolve `opening_cash_status` dynamically as `"first_day"`, `"previous_day_open"`, or `"carried_forward"` (with `carried_from_date`). Once persisted (`DailyClosing` row created via opening-cash edit, counted-cash draft, or closing), `opening_cash_status` transitions to `"set"` (`"Saved opening balance"` in UI).
-   - Reopening and changing an earlier day's counted cash never silently rewrites downstream historical opening balances. Instead, `_get_prior_closed_mismatch` compares a persisted day's `opening_cash` against the most recent prior closed day's `counted_cash` and returns non-blocking advisory fields (`opening_cash_mismatch`, `prior_closed_date`, `prior_closed_counted_cash`).
-
-4. **Explicit Business Dates Without Timezone Drift**
-   - Transactions store user-selected `business_date` (`DATE`) and `transaction_time` (`TIME`) separately from UTC `created_at`/`updated_at` audit timestamps ([transaction.py](backend/app/models/transaction.py)), and `DateContext` initializes from local calendar components (`getLocalIsoDate`) rather than `toISOString().slice(0, 10)` to prevent UTC midnight date shifts.
+1. **Operating income earned** = completed ordinary operating income (`entry_kind='operating'`, `type='income'`) + completed recognized credit sales (`entry_kind='credit_sale'`, `type='income'`, `payment_method=NULL`).
+2. **Repayments (`entry_kind='credit_repayment'`, `type='collection'`)** contribute **zero** additional operating income. Immediate partial payments (`is_initial_payment=true`) and subsequent repayments share one model with zero double-counting. Displayed aggregates satisfy:
+   - `Credit sales = Paid at sale + Unpaid at sale`
+   - `Total credit payments received = Paid at sale + Later repayments` (each payment counted once)
+   - For any arbitrary reporting period: `Closing outstanding credit = Opening outstanding credit + Credit sales issued during the period − Credit payments received during the period` (accounting for valid reversals/voids and adjustments consistently with active records). The simplified cumulative identity `Outstanding balance = Credit sales − Total credit payments received` (as of `D`) applies starting from a zero opening balance.
+3. **Net operating movement** = `Operating income − Operating expenses` (deliberately not labeled "profit" because COGS and inventory valuation are outside V1 scope).
+4. **Expected physical drawer cash** =
+   `Opening cash + Cash operating income + Cash paid at credit sale + Cash credit repayments − Cash operating expenses + Bank withdrawals + Owner contributions − Bank deposits − Personal withdrawals`.
+   Unpaid credit, card, and mobile money receipts **never** increase drawer cash.
+5. **Outstanding customer credit (as of date `D`)** =
+   `SUM(active credit_sale amounts on business_date <= D) − SUM(active credit_repayment amounts on business_date <= D)`.
+   Later repayments never distort historical `as-of` balances or previously closed snapshots.
+6. **Reconciliation difference** = `Counted cash − Expected cash` (`< 0` Shortfall, `> 0` Overage, `= 0` Balanced). Negative expected cash is preserved faithfully.
 
 ---
 
-## Financial Calculations & Data Integrity
-
-All calculations in `ledger_service.py` and `closing_service.py` scope strictly to the authenticated `user_id` and requested `business_date`:
-
-- **Included transactions**: Both dashboard aggregates and closing cash calculations include only `status == "Completed"` transactions (API-created transactions default to `Completed`; `Pending` and `Failed` enum values exist in schema/DB constraints and are excluded from totals).
-- **Dashboard totals (all payment methods)**:
-  - `total_income` = sum of completed `income` (`cash` + `card` + `mobile_money`)
-  - `total_expenses` = sum of completed `expense` (`cash` + `card` + `mobile_money`)
-  - `net_movement` = `total_income - total_expenses`
-- **Physical drawer cash formula (`cash` only)**:
-  - `expected_cash = opening_cash + cash_income - cash_expenses`
-  - `Card` and `Mobile Money` transactions are tracked individually (`card_*_snapshot`, `mobile_money_*_snapshot`, added in migration `995040ce8c73`) and summed into the combined digital totals (`digital_income = card_income + mobile_money_income` -> `digital_income_snapshot`, `digital_expenses = card_expenses + mobile_money_expenses` -> `digital_expenses_snapshot`), and **never** alter `expected_cash`.
-- **Reconciliation difference**:
-  - `difference = counted_cash - expected_cash`
-  - `difference == 0.00` -> `"balanced"`
-  - `difference > 0.00` -> `"overage"`
-  - `difference < 0.00` -> `"shortfall"`
-- **Closing & reopening lifecycle**:
-  - Closing atomically records snapshots (`cash_*`, `card_*`, `mobile_money_*`, `digital_*`, `expected_cash`, `difference`, `closed_at`) and locks edits for that `business_date`.
-  - Reopening sets `status = "open"`, clears the active snapshot columns (`None`), and re-enables edits; re-closing recalculates and replaces the single `DailyClosing` row's snapshot fields (there is no immutable historical snapshot log).
-
----
-
-## Database Design
-
-PostgreSQL schema defined via SQLAlchemy ORM (`backend/app/models/`) and managed with three Alembic revisions under `backend/alembic/versions/`:
-
-| Table | Key Columns | Constraints & Relationships |
-| :--- | :--- | :--- |
-| `users` | `id`, `full_name`, `store_name`, `email`, `password_hash`, `created_at`, `updated_at` | Unique index `ix_users_email` on `email`; 1-to-many relationships (`cascade="all, delete-orphan"`) plus DB `ON DELETE CASCADE` to `transactions` and `daily_closings`. |
-| `transactions` | `id`, `user_id`, `business_date`, `transaction_time`, `type`, `amount` (`NUMERIC(12,2)`), `description`, `category`, `payment_method`, `status`, `created_at`, `updated_at` | Foreign key `user_id -> users.id` (`ON DELETE CASCADE`), indexes `ix_transactions_user_id` and composite `ix_transactions_user_business_date` `(user_id, business_date)`; `CHECK` constraints for `amount > 0`, `type IN ('income', 'expense')`, `payment_method IN ('cash', 'card', 'mobile_money')` (normalized in migration `b9d75512d9f8`), and `status IN ('Completed', 'Pending', 'Failed')`. |
-| `daily_closings` | `id`, `user_id`, `business_date`, `status`, `opening_cash`, `counted_cash`, per-channel & combined digital snapshots (`NUMERIC(12,2)`), `closed_at`, `created_at`, `updated_at` | Foreign key `user_id -> users.id` (`ON DELETE CASCADE`), unique constraint `uq_daily_closings_user_date` and index `ix_daily_closings_user_date` on `(user_id, business_date)`; `CHECK` constraints for `opening_cash >= 0`, `counted_cash IS NULL OR counted_cash >= 0`, and `status IN ('open', 'closed')`. |
-
----
-
-## API Overview
-
-Interactive Swagger / OpenAPI docs are served by FastAPI at `/docs` when the backend is running.
-
-| Group | Method & Path | Purpose | Auth / Protections |
-| :--- | :--- | :--- | :--- |
-| **Health** | `GET /api/health` | Check API & PostgreSQL connectivity (`503` on failure) | Public |
-| **Auth** | `POST /api/auth/register` | Create store owner account & set session/CSRF cookies (`201`) | Origin/Referer check, Redis IP rate limit (`429` / fail-closed `503`) |
-| **Auth** | `POST /api/auth/login` | Verify password (`Argon2`) & issue cookies (`remember_me` TTL) | Origin/Referer check, Redis IP & leased account+IP failure limit (`429` / fail-closed `503`) |
-| **Auth** | `POST /api/auth/logout` | Clear `access_token` and `csrf_token` cookies | Cookie JWT + Origin + CSRF |
-| **Auth** | `GET /api/auth/me` | Return authenticated user profile (`UserPublic`) | Cookie JWT |
-| **Transactions** | `GET /api/transactions` | Paginated list with `business_date`, `search`, `type`, `payment_method`, `digital_only` | Cookie JWT (user-scoped) |
-| **Transactions** | `GET /api/transactions/{id}` | Fetch single transaction (`404` if missing or another user's) | Cookie JWT (user-scoped) |
-| **Transactions** | `POST /api/transactions` | Create transaction (`201`; `409` if date is closed) | Cookie JWT + Origin + CSRF |
-| **Transactions** | `PUT /api/transactions/{id}` | Update transaction (`409` if source or target date is closed) | Cookie JWT + Origin + CSRF |
-| **Transactions** | `DELETE /api/transactions/{id}` | Delete transaction (`204`; `409` if date is closed) | Cookie JWT + Origin + CSRF |
-| **Dashboard** | `GET /api/dashboard?date=YYYY-MM-DD` | Daily summary totals across payment channels + 5 recent transactions | Cookie JWT (user-scoped) |
-| **Closings** | `GET /api/closings/{business_date}` | Read-only snapshot (if closed) or live reconciliation state (if open) | Cookie JWT (user-scoped) |
-| **Closings** | `PUT /api/closings/{business_date}/opening-cash` | Persist/update opening cash (`409` if closed) | Cookie JWT + Origin + CSRF |
-| **Closings** | `PUT /api/closings/{business_date}/counted-cash` | Save counted-cash draft (`400` if opening cash missing, `409` if closed) | Cookie JWT + Origin + CSRF |
-| **Closings** | `POST /api/closings/{business_date}/close` | Atomically compute snapshot and lock day (`400`/`409`) | Cookie JWT + Origin + CSRF |
-| **Closings** | `POST /api/closings/{business_date}/reopen` | Reopen closed day and clear active snapshot (`409` if not closed) | Cookie JWT + Origin + CSRF |
-
----
-
-## Security Model
-
-### Implemented Controls
-- **Password hashing**: Argon2 via `pwdlib[argon2]`; when a login email does not match any user, `verify_dummy_password` verifies against a pre-computed Argon2 dummy hash to help reduce timing differences between existing and non-existing accounts ([security.py](backend/app/core/security.py), [auth_service.py](backend/app/services/auth_service.py)).
-- **Cookie-based JWT sessions**: Access tokens (`PyJWT`, `HS256` by default) are issued in an `HttpOnly` cookie (`access_token`) with `SameSite=lax` by default rather than stored in `localStorage`; standard login sets a browser session cookie (`max_age=None`, token `exp` 12 hours via `JWT_SESSION_EXPIRE_MINUTES=720`), whereas `remember_me=True` sets a persistent cookie (`JWT_EXPIRE_MINUTES=10080`, 7 days). Decoding strictly requires `sub`, `exp`, `iat`, `type="access"`, and a positive integer `user_id` ([security.py](backend/app/core/security.py), [auth.py](backend/app/api/routes/auth.py)).
-- **Signed double-submit CSRF**: Login/registration also sets a JS-readable `csrf_token` cookie formatted as `<nonce>.<hmac_sha256(user_id:nonce)>`. All mutating authenticated requests must echo the token in `X-CSRF-Token`, verified server-side with `hmac.compare_digest` and bound to the authenticated `user_id` ([deps.py](backend/app/api/deps.py), [client.js](frontend/src/api/client.js)).
-- **Origin / Referer verification**: Mutating endpoints validate `Origin` or `Referer` headers (when present) against configured `CORS_ORIGINS`.
-- **Server-enforced tenancy**: `user_id` is never accepted from request bodies or query strings; every query filters by `current_user.id`.
-- **HTTP boundary hardening**: `ProxyHeadersMiddleware` only trusts explicit `TRUSTED_PROXIES` IP/CIDR entries (empty by default, never `*`), `TrustedHostMiddleware` enforces explicit `ALLOWED_HOSTS`, `SecurityHeadersMiddleware` applies `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, API `Content-Security-Policy`, and production HTTPS `Strict-Transport-Security`, and Swagger/ReDoc/OpenAPI schema endpoints are disabled in `production` (`ENV=production`).
-- **Redis-backed authentication rate limiting**: When `RATE_LIMIT_ENABLED=True` (mandatory in `production` alongside `rediss://` strict-TLS `REDIS_URL` and a distinct >=32-character `RATE_LIMIT_HMAC_SECRET`), atomic Lua scripts enforce sliding-window IP limits on `/api/auth/register` (`5/900s`) and `/api/auth/login` (`15/60s`) plus leased `(email, ip)` failure reservations (`5/900s`, `120s` lease) before database lookups and Argon2 work, storing only domain-separated HMAC-SHA256 digests in Redis and failing closed (`503`) on Redis unavailability.
-- **Production config guardrails**: `Settings.validate_security_settings` ([config.py](backend/app/core/config.py)) rejects default/short secrets, localhost database/CORS/Redis/host targets, `JWT_ALGORITHM="none"`, `SameSite=none` without `Secure`, disabled rate limiting, and weakened Redis TLS verification parameters (`ssl_cert_reqs!=required` or `ssl_check_hostname` disabled) in `ENV=production`.
-
-### Security Limitations
-- Stateless JWTs are not server-side blocklisted/revoked upon logout (cookies are deleted client-side, so a previously extracted token remains valid until `exp`).
-- Requests omitting both `Origin` and `Referer` bypass `validate_request_origin` (non-browser clients), though authenticated mutations still require valid session + CSRF cookies and auth endpoints enforce Redis rate limiting.
-- No password reset, email verification, or MFA workflows yet.
-
----
-
-## Local Development Setup
+## Linux Development Setup
 
 ### Prerequisites
-- **Docker** (with Docker Compose) for PostgreSQL 16
-- **Python 3.11+** and **[`uv`](https://docs.astral.sh/uv/)**
-- **Node.js** (18+ for the built-in `node --test` runner) and **npm**
+- Linux with Python `>=3.11` (CI uses 3.12 + `uv`), Node.js `>=22` (CI uses 24), PostgreSQL 16 (or Docker), and optional Redis 7.
 
-### 1. Clone the repository
-
-```powershell
-git clone https://github.com/YonasDebelo/bizledger.git
-cd bizledger
+### 1. Start Disposable Local PostgreSQL
+```bash
+docker compose up -d postgres
 ```
 
-### 2. Start PostgreSQL
-
-Run from the **repository root** (`bizledger/`):
-
-```powershell
-docker compose up -d --wait postgres
-```
-
-This starts `postgres:16-alpine` (`bizledger-postgres`, service `postgres`) on port `5432` with local development `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` defaults matching `backend/.env.example`.
-
-### 3. Configure backend environment variables
-
-Run from `backend/`:
-
-```powershell
+### 2. Backend Setup & Migrations
+```bash
 cd backend
-Copy-Item .env.example .env
-```
-
-*(On macOS/Linux: `cp .env.example .env`)*
-
-Default development keys in [backend/.env.example](backend/.env.example) cover app metadata, database URL, JWT/cookie defaults, CORS/host allowlists, `TRUSTED_PROXIES`, and `RATE_LIMIT_ENABLED=false` (with commented Redis rate-limiting settings). In `ENV=production`, you must explicitly set non-local PostgreSQL `DATABASE_URL`, a distinct >=32-character `JWT_SECRET_KEY`, HTTPS `CORS_ORIGINS`, explicit `ALLOWED_HOSTS`, `RATE_LIMIT_ENABLED=true`, strict-TLS `rediss://` `REDIS_URL`, and a distinct >=32-character `RATE_LIMIT_HMAC_SECRET`.
-
-### 4. Install backend dependencies & run migrations
-
-Run from `backend/`:
-
-```powershell
-uv sync
+cp .env.example .env
+# Edit backend/.env with your local PostgreSQL DATABASE_URL (and optional REDIS_URL)
+uv sync --locked
 uv run alembic upgrade head
+uv run alembic check
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
-### 5. Start the FastAPI backend
-
-Run from `backend/`:
-
-```powershell
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-### 6. Install frontend dependencies & start Vite
-
-Open a second terminal at the **repository root** (`bizledger/`) and run from `frontend/`:
-
-```powershell
+### 3. Frontend Setup
+```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
+Open `http://localhost:5173`. Vite proxies `/api` to `http://127.0.0.1:8000`.
 
-Vite runs on port `5173` and forwards `/api` requests to `http://127.0.0.1:8000` during local development ([vite.config.js](frontend/vite.config.js)). Open `http://localhost:5173` (or `http://127.0.0.1:5173`) matching an origin in `CORS_ORIGINS`.
-
----
-
-## Running Tests & Production Build
-*(For production deployment with Docker Compose, Nginx TLS termination, and Let's Encrypt bootstrap/renewal, see [docs/deployment.md](docs/deployment.md).)*
-
-- **Backend tests** (requires an **isolated** PostgreSQL test database via explicit `TEST_DATABASE_URL` — never the development database — and optional isolated `TEST_REDIS_URL` for live Redis rate-limiter/concurrency integration tests, as enforced by [conftest.py](backend/tests/conftest.py) and [db_config.py](backend/tests/db_config.py)):
-  Run from `backend/`:
-  ```powershell
-  uv run pytest -v
-  ```
-  Verify schema parity with Alembic models (pointing `DATABASE_URL` to the target database):
-  ```powershell
-  uv run alembic current
-  uv run alembic check
-  ```
-- **Frontend unit tests** (note: `frontend/package.json` does **not** define an `npm test` script; run Node's built-in test runner directly):
-  Run from `frontend/`:
-  ```powershell
-  node --test tests/*.test.js
-  ```
-- **Frontend production build**:
-  Run from `frontend/`:
-  ```powershell
-  npm run build
-  ```
-
-### Database Backup, Migration & Rollback Notes
-- **Before deploying migrations**: Take a logical backup (`pg_dump --format=custom --no-owner --file=bizledger-backup.dump "$DATABASE_URL"`), then apply migrations with `uv run alembic upgrade head` and verify `uv run alembic check`.
-- **Rollback**: Restore the pre-migration `pg_dump` backup (`pg_restore --clean --if-exists --dbname="$DATABASE_URL" bizledger-backup.dump`) or downgrade revision carefully (`uv run alembic downgrade -1`) before rolling back application containers.
+### Environment Configuration
+- Local development template: [backend/.env.example](backend/.env.example)
+- Production environment template: [.env.production.example](.env.production.example)
+- Never commit `.env`, real secrets, or database dumps.
 
 ---
 
-## Project Structure
+## Testing & Verification Commands
 
-```text
-bizledger/
-├── .github/
-│   └── workflows/ci.yml              # GitHub Actions CI (backend, frontend, Docker, Compose)
-├── .gitignore                        # Ignores local .env, venv, node_modules, dist
-├── README.md
-├── docker-compose.yml                # Local PostgreSQL 16 service
-├── docker-compose.prod.yml           # Production Compose (Nginx frontend + FastAPI backend)
-├── .env.production.example           # Production backend environment template
-├── deploy/
-│   └── nginx/                        # Bootstrap/HTTPS Nginx templates, snippets & mode selector
-├── docs/
-│   ├── deployment.md                 # Production HTTPS & Certbot deployment runbook
-│   └── screenshots/                  # Desktop & mobile portfolio captures
-├── backend/
-│   ├── .env.example                  # Development environment template
-│   ├── alembic.ini
-│   ├── alembic/                      # Env setup & 3 schema migrations
-│   ├── pyproject.toml                # Python dependencies & pytest config
-│   ├── uv.lock
-│   ├── app/
-│   │   ├── main.py                   # FastAPI app, CORS, /api/health
-│   │   ├── api/
-│   │   │   ├── deps.py               # Cookie JWT, Origin, CSRF dependencies
-│   │   │   └── routes/               # auth, transactions, dashboard, closings
-│   │   ├── core/                     # config, database engine, security primitives
-│   │   ├── models/                   # User, Transaction, DailyClosing ORM models
-│   │   ├── schemas/                  # Pydantic v2 validation & decimal serializers
-│   │   └── services/                 # Business logic, aggregation, PG row locking
-│   └── tests/                        # 6 pytest test modules (PostgreSQL-backed)
-└── frontend/
-    ├── package.json
-    ├── package-lock.json
-    ├── vite.config.js                # /api proxy -> http://127.0.0.1:8000 (local dev)
-    ├── tailwind.config.js
-    ├── src/
-    │   ├── App.jsx                   # Routes & ProtectedRoute guard
-    │   ├── api/                      # fetch client with credentials + X-CSRF-Token
-    │   ├── components/               # closing, common, dashboard, layout, transactions
-    │   ├── context/                  # AuthContext & DateContext
-    │   ├── hooks/                    # useModalAccessibility
-    │   ├── pages/                    # AuthPage, DashboardPage, TransactionsPage, DailyClosingPage
-    │   └── utils/                    # BigInt formatters, live preview, closing display helpers
-    └── tests/                        # 7 Node unit test suites
+```bash
+# Frontend unit tests (incl. i18n key & placeholder parity, credit math, analytics, idempotency)
+cd frontend && node --test tests/*.test.js
+
+# Production frontend build
+cd frontend && npm run build
+
+# Backend pytest suite (strictly against isolated TEST_DATABASE_URL, never dev DB)
+cd backend
+TEST_DATABASE_URL=postgresql+psycopg://bizledger_test:bizledger_test_pw@127.0.0.1:5432/bizledger_test \
+TEST_REDIS_URL=redis://127.0.0.1:6379/0 \
+uv run pytest -v
+
+# Alembic migration verification
+DATABASE_URL=postgresql+psycopg://bizledger_test:bizledger_test_pw@127.0.0.1:5432/bizledger_test \
+uv run alembic upgrade head && uv run alembic current && uv run alembic check
+
+# Whitespace check
+git diff --check
 ```
 
 ---
 
-## Known Limitations & Future Improvements
+## Documentation & Release Deliverables
 
-### Current Limitations
-- **Manual production deployment:** Cloud provisioning and server deployment remain manual (`docs/deployment.md`); GitHub Actions runs automated CI verification (`.github/workflows/ci.yml`) without pushing images or deploying over SSH.
-- **Auth workflow gaps**: No server-side JWT revocation list, password reset, email verification, or MFA.
-- **Single-snapshot closing model**: Reopening and re-closing replaces the active `DailyClosing` snapshot rather than maintaining an immutable multi-version audit trail.
-- **Single store & single currency**: Fixed to one store per user account and formatted in `ETB` (`CURRENCY_CODE = "ETB"`).
-- **Transaction status UI**: `Pending` and `Failed` transaction statuses exist in backend constraints and are excluded from completed totals, but UI creation/editing defaults all entries to `Completed`.
+- [Demonstration Guide (17-step fictional Ethiopian merchant walkthrough)](docs/demo-guide.md)
+- [Engineering Case Study](docs/case-study.md)
+- [Production Deployment & HTTPS Runbook](docs/deployment.md)
+- [Operations, Backup/Restore & Zero-Cost Hosting Feasibility Review](docs/operations-readiness.md)
 
-### Planned / Potential Improvements
-- Add automated post-deploy smoke verification/release tagging (optional CD), token revocation support, and password recovery.
-- Add an immutable closing-audit history table and CSV/PDF daily report exports.
-- Add multi-currency / multi-store support.
+---
+
+## Known Limitations & Deferred Enhancements
+
+- **Translations**: Amharic (`አማርኛ`) and Afaan Oromoo strings are machine-assisted drafts pending native-speaker review.
+- **Calendar**: Gregorian business-date model only; Ethiopian calendar conversion is deferred to a future release.
+- **Ordinary transaction deletion**: Ordinary non-credit transactions can still be permanently deleted on open days; full immutable general-ledger journaling and audit trails are deferred. (Credit sales and repayments use controlled reversals and preserve history.)
+- **Session revocation**: Authentication uses stateless `HttpOnly` JWT cookies; server-side token blocklists/revocation across devices are deferred.
+- **In-memory retry recovery**: Unresolved idempotent retry banners live in browser memory and reset on full page reload (idempotency keys remain safely enforced server-side).
+- **Public hosting**: No always-on, zero-cost, SLA-backed production host covers Compose + PostgreSQL 16 + strict-TLS Redis reliably; see [operations-readiness.md](docs/operations-readiness.md).
+- **Production bundle size**: Vite reports a ~652 kB single JS chunk (~170 kB gzip); route-level lazy splitting is recommended for a post-V1 optimization.
+
+---
+
+## Attribution
+
+BizLedger V1.0 (RC-1) was directed by Yonas Debelo (product owner & engineering lead) with AI-assisted autonomous engineering implementation, refactoring, automated testing, and technical documentation using Google's Antigravity / Gemini agentic engineering environment. All fictional store names, customers, and monetary figures in documentation and screenshots are synthetic demonstration data.

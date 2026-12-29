@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     String,
     UniqueConstraint,
@@ -77,6 +78,31 @@ class DailyClosing(Base):
     owner_contributions_snapshot: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2), nullable=True
     )
+    credit_sales_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    credit_initial_cash_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    credit_initial_card_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    credit_initial_mobile_money_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    credit_repayments_cash_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    credit_repayments_card_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    credit_repayments_mobile_money_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    outstanding_credit_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
+    credit_snapshot_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     expected_cash_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     difference_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

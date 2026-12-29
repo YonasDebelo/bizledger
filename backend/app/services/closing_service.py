@@ -10,7 +10,14 @@ from app.models.daily_closing import ClosingStatus, DailyClosing
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.closing import DailyClosingResponse
-from app.services.ledger_service import ZERO, calculate_daily_summary, quantize_money
+from app.services.ledger_service import (
+    ZERO,
+    calculate_daily_summary,
+    calculate_outstanding_credit,
+    quantize_money,
+)
+
+CURRENT_CREDIT_SNAPSHOT_VERSION = 1
 
 
 class BusinessDayClosedError(Exception):
@@ -98,15 +105,6 @@ def _resolve_opening_cash_state(
     date | None,
     date | None,
 ]:
-    """
-    Resolve opening cash according to business rules:
-      - Existing DailyClosing row -> use its persisted opening_cash ('set').
-      - Most recent prior recorded business day (closing or transaction) is closed ->
-        carry forward its counted_cash ('carried_forward').
-      - Most recent prior recorded business day is open/unclosed -> refuse silent
-        carry-forward ('previous_day_open').
-      - No prior recorded business day -> require explicit owner input ('first_day').
-    """
     if existing is not None:
         return "set", quantize_money(existing.opening_cash), None, None
 
@@ -161,7 +159,6 @@ def _get_prior_closed_mismatch(
     business_date: date,
     existing: DailyClosing | None,
 ) -> tuple[date | None, Decimal | None, bool]:
-    """Compare a persisted day's opening cash against the most recent prior closed day's counted cash."""
     if existing is None:
         return None, None, False
 
@@ -215,7 +212,69 @@ def _build_closed_response(
     net_cash_movements = quantize_money(
         bank_withdrawals + owner_contributions - bank_deposits - owner_withdrawals
     )
-    net_drawer_movement = quantize_money(cash_income - cash_expenses + net_cash_movements)
+
+    credit_metrics_available = closing.credit_snapshot_version is not None
+    credit_sales_total = (
+        quantize_money(closing.credit_sales_snapshot) if credit_metrics_available else ZERO
+    )
+    credit_initial_cash = (
+        quantize_money(closing.credit_initial_cash_snapshot) if credit_metrics_available else ZERO
+    )
+    credit_initial_card = (
+        quantize_money(closing.credit_initial_card_snapshot) if credit_metrics_available else ZERO
+    )
+    credit_initial_mobile_money = (
+        quantize_money(closing.credit_initial_mobile_money_snapshot)
+        if credit_metrics_available
+        else ZERO
+    )
+    credit_repayments_cash = (
+        quantize_money(closing.credit_repayments_cash_snapshot)
+        if credit_metrics_available
+        else ZERO
+    )
+    credit_repayments_card = (
+        quantize_money(closing.credit_repayments_card_snapshot)
+        if credit_metrics_available
+        else ZERO
+    )
+    credit_repayments_mobile_money = (
+        quantize_money(closing.credit_repayments_mobile_money_snapshot)
+        if credit_metrics_available
+        else ZERO
+    )
+    outstanding_credit_as_of_date = (
+        quantize_money(closing.outstanding_credit_snapshot) if credit_metrics_available else ZERO
+    )
+
+    credit_initial_total = quantize_money(
+        credit_initial_cash + credit_initial_card + credit_initial_mobile_money
+    )
+    credit_repayments_total = quantize_money(
+        credit_initial_total
+        + credit_repayments_cash
+        + credit_repayments_card
+        + credit_repayments_mobile_money
+    )
+    new_unpaid_credit = quantize_money(credit_sales_total - credit_initial_total)
+
+    card_income = quantize_money(closing.card_income_snapshot)
+    mobile_money_income = quantize_money(closing.mobile_money_income_snapshot)
+    total_cash_received = quantize_money(
+        cash_income + credit_initial_cash + credit_repayments_cash
+    )
+    total_digital_received = quantize_money(
+        card_income
+        + mobile_money_income
+        + credit_initial_card
+        + credit_initial_mobile_money
+        + credit_repayments_card
+        + credit_repayments_mobile_money
+    )
+    total_money_received = quantize_money(total_cash_received + total_digital_received)
+    net_drawer_movement = quantize_money(
+        total_cash_received - cash_expenses + net_cash_movements
+    )
 
     return DailyClosingResponse(
         business_date=closing.business_date,
@@ -233,13 +292,27 @@ def _build_closed_response(
         owner_contributions=owner_contributions,
         net_cash_movements=net_cash_movements,
         net_drawer_movement=net_drawer_movement,
+        credit_sales_total=credit_sales_total,
+        credit_initial_cash=credit_initial_cash,
+        credit_initial_card=credit_initial_card,
+        credit_initial_mobile_money=credit_initial_mobile_money,
+        credit_repayments_cash=credit_repayments_cash,
+        credit_repayments_card=credit_repayments_card,
+        credit_repayments_mobile_money=credit_repayments_mobile_money,
+        credit_repayments_total=credit_repayments_total,
+        new_unpaid_credit=new_unpaid_credit,
+        total_cash_received=total_cash_received,
+        total_digital_received=total_digital_received,
+        total_money_received=total_money_received,
+        outstanding_credit_as_of_date=outstanding_credit_as_of_date,
+        credit_metrics_available=credit_metrics_available,
         expected_cash=quantize_money(closing.expected_cash_snapshot),
         counted_cash=quantize_money(closing.counted_cash),
         difference=difference,
         difference_status=_interpret_difference(difference),
-        card_income=quantize_money(closing.card_income_snapshot),
+        card_income=card_income,
         card_expenses=quantize_money(closing.card_expenses_snapshot),
-        mobile_money_income=quantize_money(closing.mobile_money_income_snapshot),
+        mobile_money_income=mobile_money_income,
         mobile_money_expenses=quantize_money(closing.mobile_money_expenses_snapshot),
         digital_income=quantize_money(closing.digital_income_snapshot),
         digital_expenses=quantize_money(closing.digital_expenses_snapshot),
@@ -263,6 +336,11 @@ def _build_open_response(
         )
     )
     summary = calculate_daily_summary(db, user_id=user_id, business_date=business_date)
+    outstanding_credit_as_of_date = calculate_outstanding_credit(
+        db,
+        user_id=user_id,
+        as_of_date=business_date,
+    )
 
     expected_cash = (
         quantize_money(opening_cash + summary.net_drawer_movement)
@@ -308,6 +386,20 @@ def _build_open_response(
         owner_contributions=summary.owner_contributions,
         net_cash_movements=summary.net_cash_movements,
         net_drawer_movement=summary.net_drawer_movement,
+        credit_sales_total=summary.credit_sales_total,
+        credit_initial_cash=summary.credit_initial_cash,
+        credit_initial_card=summary.credit_initial_card,
+        credit_initial_mobile_money=summary.credit_initial_mobile_money,
+        credit_repayments_cash=summary.credit_repayments_cash,
+        credit_repayments_card=summary.credit_repayments_card,
+        credit_repayments_mobile_money=summary.credit_repayments_mobile_money,
+        credit_repayments_total=summary.credit_repayments_total,
+        new_unpaid_credit=summary.new_unpaid_credit,
+        total_cash_received=summary.total_cash_received,
+        total_digital_received=summary.total_digital_received,
+        total_money_received=summary.total_money_received,
+        outstanding_credit_as_of_date=outstanding_credit_as_of_date,
+        credit_metrics_available=True,
         expected_cash=expected_cash,
         counted_cash=counted_cash,
         difference=difference,
@@ -468,7 +560,7 @@ def close_business_day(
     counted_cash: Decimal,
     opening_cash: Decimal | None = None,
 ) -> DailyClosingResponse:
-    """Atomically compute and store the closing snapshot and lock the business day."""
+    """Atomically compute and store the closing snapshot (including credit metrics) and lock the day."""
     locked = ensure_days_open(db, user_id=user_id, business_dates=[business_date])
     existing = locked.get(business_date)
 
@@ -481,6 +573,11 @@ def close_business_day(
     )
 
     summary = calculate_daily_summary(db, user_id=user_id, business_date=business_date)
+    outstanding_as_of = calculate_outstanding_credit(
+        db,
+        user_id=user_id,
+        as_of_date=business_date,
+    )
     expected_cash = quantize_money(resolved_opening + summary.net_drawer_movement)
     normalized_counted = quantize_money(counted_cash)
     difference = quantize_money(normalized_counted - expected_cash)
@@ -514,6 +611,15 @@ def close_business_day(
     existing.bank_withdrawals_snapshot = summary.bank_withdrawals
     existing.owner_withdrawals_snapshot = summary.owner_withdrawals
     existing.owner_contributions_snapshot = summary.owner_contributions
+    existing.credit_sales_snapshot = summary.credit_sales_total
+    existing.credit_initial_cash_snapshot = summary.credit_initial_cash
+    existing.credit_initial_card_snapshot = summary.credit_initial_card
+    existing.credit_initial_mobile_money_snapshot = summary.credit_initial_mobile_money
+    existing.credit_repayments_cash_snapshot = summary.credit_repayments_cash
+    existing.credit_repayments_card_snapshot = summary.credit_repayments_card
+    existing.credit_repayments_mobile_money_snapshot = summary.credit_repayments_mobile_money
+    existing.outstanding_credit_snapshot = outstanding_as_of
+    existing.credit_snapshot_version = CURRENT_CREDIT_SNAPSHOT_VERSION
     existing.expected_cash_snapshot = expected_cash
     existing.difference_snapshot = difference
     existing.closed_at = now_utc
@@ -554,6 +660,15 @@ def reopen_business_day(
     existing.bank_withdrawals_snapshot = None
     existing.owner_withdrawals_snapshot = None
     existing.owner_contributions_snapshot = None
+    existing.credit_sales_snapshot = None
+    existing.credit_initial_cash_snapshot = None
+    existing.credit_initial_card_snapshot = None
+    existing.credit_initial_mobile_money_snapshot = None
+    existing.credit_repayments_cash_snapshot = None
+    existing.credit_repayments_card_snapshot = None
+    existing.credit_repayments_mobile_money_snapshot = None
+    existing.outstanding_credit_snapshot = None
+    existing.credit_snapshot_version = None
     existing.expected_cash_snapshot = None
     existing.difference_snapshot = None
     existing.closed_at = None

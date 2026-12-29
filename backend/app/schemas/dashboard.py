@@ -29,6 +29,22 @@ class DashboardSummaryResponse(BaseModel):
     owner_contributions: Decimal
     net_cash_movements: Decimal
     net_drawer_movement: Decimal
+    credit_sales_total: Decimal = Decimal("0.00")
+    credit_initial_cash: Decimal = Decimal("0.00")
+    credit_initial_card: Decimal = Decimal("0.00")
+    credit_initial_mobile_money: Decimal = Decimal("0.00")
+    credit_repayments_cash: Decimal = Decimal("0.00")
+    credit_repayments_card: Decimal = Decimal("0.00")
+    credit_repayments_mobile_money: Decimal = Decimal("0.00")
+    credit_repayments_total: Decimal = Decimal("0.00")
+    new_unpaid_credit: Decimal = Decimal("0.00")
+    total_cash_received: Decimal = Decimal("0.00")
+    total_digital_received: Decimal = Decimal("0.00")
+    total_money_received: Decimal = Decimal("0.00")
+    outstanding_credit_as_of_date: Decimal = Decimal("0.00")
+    outstanding_credit_current: Decimal = Decimal("0.00")
+    overdue_credit_amount: Decimal = Decimal("0.00")
+    overdue_customer_count: int = 0
     transaction_count: int
     recent_transactions: list[TransactionResponse]
 
@@ -48,6 +64,21 @@ class DashboardSummaryResponse(BaseModel):
         "owner_contributions",
         "net_cash_movements",
         "net_drawer_movement",
+        "credit_sales_total",
+        "credit_initial_cash",
+        "credit_initial_card",
+        "credit_initial_mobile_money",
+        "credit_repayments_cash",
+        "credit_repayments_card",
+        "credit_repayments_mobile_money",
+        "credit_repayments_total",
+        "new_unpaid_credit",
+        "total_cash_received",
+        "total_digital_received",
+        "total_money_received",
+        "outstanding_credit_as_of_date",
+        "outstanding_credit_current",
+        "overdue_credit_amount",
     )
     def serialize_money(self, value: Decimal) -> str:
         return _fmt_decimal(value)

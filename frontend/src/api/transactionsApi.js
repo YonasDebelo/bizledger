@@ -19,8 +19,9 @@ function buildQueryString(params) {
 const CREATE_TIMEOUT_MS = 15_000;
 
 export const transactionsApi = {
-  list(params = {}) {
-    return apiRequest(`/api/transactions${buildQueryString(params)}`);
+  list(params = {}, options = {}) {
+    const requestOptions = options?.signal ? { signal: options.signal } : undefined;
+    return apiRequest(`/api/transactions${buildQueryString(params)}`, requestOptions);
   },
 
   getById(id) {

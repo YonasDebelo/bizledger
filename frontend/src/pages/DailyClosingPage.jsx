@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Info, Loader2, Pencil } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, Loader2, Pencil, Printer } from "lucide-react";
 import { closingsApi } from "../api/closingsApi";
+import { dashboardApi } from "../api/dashboardApi";
 import ClosingSummaryModal from "../components/closing/ClosingSummaryModal";
+import PrintableClosingSummary from "../components/closing/PrintableClosingSummary";
 import ConfirmDialog from "../components/common/ConfirmDialog";
 import { ErrorState, LoadingState } from "../components/common/StateFeedback";
 import AppShell from "../components/layout/AppShell";
 import { useBusinessDate } from "../context/DateContext";
-import { CURRENCY_CODE, formatBusinessDate, formatCurrency } from "../utils/formatters";
-import {
-  getOpeningBalanceProvenanceLabel,
-  getOpeningCashMismatchAdvisory,
-} from "../utils/closingDisplay";
+import { useI18n } from "../context/I18nContext";
+import { CURRENCY_CODE } from "../utils/formatters";
+import { computeCreditPaymentBreakdown } from "../utils/creditMath";
 import {
   buildClosingFormState,
   buildDateResetState,
@@ -25,33 +25,40 @@ import { computeClosingPreview } from "../utils/reconciliationPreview";
 
 const AMOUNT_REGEX = /^\d{1,10}(?:\.\d{1,2})?$/;
 
-function DifferenceBadge({ status }) {
+function DifferenceBadge({ status, t }) {
   if (!status) return null;
   if (status === "shortfall") {
     return (
-      <span className="inline-flex items-center rounded-md bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
-        Shortfall
+      <span className="inline-flex items-center gap-1 rounded-md border border-red-200/80 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{t("closing.shortfall")}</span>
       </span>
     );
   }
   if (status === "overage") {
     return (
-      <span className="inline-flex items-center rounded-md bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-        Overage
+      <span className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{t("closing.overage")}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center rounded-md bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-      Balanced
+    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+      <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>{t("closing.balanced")}</span>
     </span>
   );
 }
 
 export default function DailyClosingPage() {
   const { businessDate, setBusinessDate } = useBusinessDate();
+  const { t, tError, formatDate, formatMoney } = useI18n();
+  const formatBusinessDate = formatDate;
+  const formatCurrency = formatMoney;
 
   const [closing, setClosing] = useState(null);
+  const [daySummary, setDaySummary] = useState(null);
   const [settledBusinessDate, setSettledBusinessDate] = useState(businessDate);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -134,7 +141,10 @@ export default function DailyClosingPage() {
       setClosing(null);
 
       try {
-        const data = await closingsApi.getByDate(targetDate, { signal: controller.signal });
+        const [data, summaryResp] = await Promise.all([
+          closingsApi.getByDate(targetDate, { signal: controller.signal }),
+          dashboardApi.getSummary(targetDate, { signal: controller.signal }).catch(() => null),
+        ]);
         if (
           !isCurrentReadResult({
             isMounted: mountedRef.current,
@@ -148,9 +158,11 @@ export default function DailyClosingPage() {
         }
         if (!isMatchingBusinessDateResponse(data, targetDate)) {
           setClosing(null);
-          setError("Received closing data for an unexpected business date.");
+          setDaySummary(null);
+          setError(t("closing.unexpectedDate"));
           return;
         }
+        setDaySummary(summaryResp && summaryResp.business_date === targetDate ? summaryResp : null);
         applyClosingFormState(buildClosingFormState(data));
       } catch (err) {
         if (err?.name === "AbortError") {
@@ -168,7 +180,7 @@ export default function DailyClosingPage() {
           return;
         }
         setClosing(null);
-        setError(err.message || "Failed to load daily closing data.");
+        setError(tError(err, "common.loadClosingFailed"));
       } finally {
         if (
           isCurrentReadResult({
@@ -241,7 +253,7 @@ export default function DailyClosingPage() {
     setActionError("");
     const trimmed = openingInput.trim();
     if (!AMOUNT_REGEX.test(trimmed)) {
-      setOpeningError("Enter a valid non-negative amount (up to 2 decimal places).");
+      setOpeningError(t("validation.nonNegativeAmount"));
       return;
     }
 
@@ -263,7 +275,7 @@ export default function DailyClosingPage() {
         return;
       }
       if (!isMatchingBusinessDateResponse(updated, targetDate)) {
-        setOpeningError("Received closing data for an unexpected business date.");
+        setOpeningError(t("closing.unexpectedDate"));
         return;
       }
       applyOpeningSaveState(buildOpeningSaveState(updated, countedInputRef.current));
@@ -279,7 +291,7 @@ export default function DailyClosingPage() {
       ) {
         return;
       }
-      setOpeningError(err.message || "Unable to save opening cash.");
+      setOpeningError(tError(err, "common.saveOpeningFailed"));
     } finally {
       if (
         isCurrentMutationResult({
@@ -304,7 +316,7 @@ export default function DailyClosingPage() {
 
     const trimmedCount = countedInput.trim();
     if (!AMOUNT_REGEX.test(trimmedCount)) {
-      setCountedError("Enter the actual cash counted (0.00 or higher, max 2 decimals).");
+      setCountedError(t("validation.countedCashRequired"));
       valid = false;
     }
 
@@ -312,7 +324,7 @@ export default function DailyClosingPage() {
     if (activeClosing?.opening_cash === null || editingOpening) {
       const trimmedOpen = openingInput.trim();
       if (!AMOUNT_REGEX.test(trimmedOpen)) {
-        setOpeningError("Enter a valid opening cash balance first.");
+        setOpeningError(t("validation.openingCashRequired"));
         valid = false;
       } else {
         explicitOpening = trimmedOpen;
@@ -356,7 +368,7 @@ export default function DailyClosingPage() {
         return;
       }
       if (!isMatchingBusinessDateResponse(updated, targetDate)) {
-        setActionError("Received closing data for an unexpected business date.");
+        setActionError(t("closing.unexpectedDate"));
         return;
       }
       applyClosingFormState(buildClosingFormState(updated));
@@ -372,7 +384,7 @@ export default function DailyClosingPage() {
       ) {
         return;
       }
-      setActionError(err.message || "Unable to save counted cash.");
+      setActionError(tError(err, "common.saveCountFailed"));
     } finally {
       if (
         isCurrentMutationResult({
@@ -424,7 +436,7 @@ export default function DailyClosingPage() {
         return;
       }
       if (!isMatchingBusinessDateResponse(closed, targetDate)) {
-        setActionError("Received closing data for an unexpected business date.");
+        setActionError(t("closing.unexpectedDate"));
         return;
       }
       applyClosingFormState(buildClosingFormState(closed));
@@ -441,7 +453,7 @@ export default function DailyClosingPage() {
       ) {
         return;
       }
-      setActionError(err.message || "Unable to close business day.");
+      setActionError(tError(err, "common.closeDayFailed"));
     } finally {
       if (
         isCurrentMutationResult({
@@ -490,7 +502,7 @@ export default function DailyClosingPage() {
         return;
       }
       if (!isMatchingBusinessDateResponse(reopened, targetDate)) {
-        setReopenError("Received closing data for an unexpected business date.");
+        setReopenError(t("closing.unexpectedDate"));
         return;
       }
       applyClosingFormState(buildClosingFormState(reopened));
@@ -508,7 +520,7 @@ export default function DailyClosingPage() {
       ) {
         return;
       }
-      setReopenError(err.message || "Unable to reopen business day.");
+      setReopenError(tError(err, "common.reopenDayFailed"));
     } finally {
       if (
         isCurrentMutationResult({
@@ -539,29 +551,64 @@ export default function DailyClosingPage() {
 
   const isShortfall = displayedDifferenceStatus === "shortfall";
   const isOverage = displayedDifferenceStatus === "overage";
-  const provenanceLabel = getOpeningBalanceProvenanceLabel(activeClosing);
-  const mismatchAdvisory = getOpeningCashMismatchAdvisory(activeClosing);
+  const provenanceLabel = !activeClosing
+    ? null
+    : activeClosing.opening_cash_status === "carried_forward" && activeClosing.carried_from_date
+      ? t("closing.carriedForwardFrom", { date: formatDate(activeClosing.carried_from_date) })
+      : activeClosing.opening_cash_status === "set"
+        ? t("closing.savedOpeningBalance")
+        : null;
+  const mismatchAdvisory =
+    activeClosing &&
+    activeClosing.opening_cash_mismatch &&
+    activeClosing.prior_closed_date &&
+    activeClosing.prior_closed_counted_cash !== null &&
+    activeClosing.prior_closed_counted_cash !== undefined
+      ? {
+          title: t("closing.mismatchTitle"),
+          message: t("closing.mismatchMessage", {
+            saved:
+              activeClosing.opening_cash !== null && activeClosing.opening_cash !== undefined
+                ? formatMoney(activeClosing.opening_cash)
+                : t("common.notSet"),
+            date: formatDate(activeClosing.prior_closed_date),
+            prior: formatMoney(activeClosing.prior_closed_counted_cash),
+          }),
+        }
+      : null;
 
   return (
-    <AppShell title="Daily closing" datePickerDisabled={isMutating}>
+    <AppShell title={t("closing.title")} datePickerDisabled={isMutating}>
       {renderState.loading ? (
-        <LoadingState message="Loading daily closing details..." />
+        <LoadingState message={t("closing.loading")} />
       ) : renderState.error ? (
         <ErrorState
-          title="Failed to load data"
+          title={t("dashboard.loadFailedTitle")}
           description={renderState.error}
           onRetry={() => loadClosing(businessDate)}
         />
       ) : (
         activeClosing && (
-          <div className="max-w-xl mx-auto space-y-4">
+          <>
+          <PrintableClosingSummary closing={activeClosing} summary={daySummary} />
+          <div className="no-print max-w-xl mx-auto space-y-4">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="min-h-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+              >
+                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{isClosed ? t("closing.printSummary") : t("closing.printProvisional")}</span>
+              </button>
+            </div>
             {/* Closed Day Banner matching Page 5 */}
             {isClosed && (
               <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm font-medium text-emerald-900">
                   <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
                   <span>
-                    {formatBusinessDate(activeClosing.business_date)} is closed. Transactions are locked.
+                    {t("closing.closedBanner", { date: formatDate(activeClosing.business_date) })}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -570,7 +617,7 @@ export default function DailyClosingPage() {
                     onClick={() => setSummaryModalOpen(true)}
                     className="rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
                   >
-                    View summary
+                    {t("closing.viewSummary")}
                   </button>
                   <button
                     type="button"
@@ -581,7 +628,7 @@ export default function DailyClosingPage() {
                     }}
                     className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
                   >
-                    Reopen day
+                    {t("closing.reopenDay")}
                   </button>
                 </div>
               </div>
@@ -594,12 +641,10 @@ export default function DailyClosingPage() {
                   <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
                     <p className="font-semibold">
-                      Previous recorded day ({formatBusinessDate(activeClosing.previous_open_date)}) is
-                      still open
+                      {t("closing.prevDayOpenTitle", { date: formatDate(activeClosing.previous_open_date) })}
                     </p>
                     <p className="mt-0.5">
-                      Close that day first to carry forward its counted cash, or enter today&apos;s
-                      opening cash explicitly below.
+                      {t("closing.prevDayOpenDesc")}
                     </p>
                   </div>
                 </div>
@@ -611,7 +656,7 @@ export default function DailyClosingPage() {
                   }}
                   className="rounded-xl border border-amber-300 bg-white hover:bg-amber-100/50 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
                 >
-                  Open {formatBusinessDate(activeClosing.previous_open_date)}
+                  {t("closing.openPrevDay", { date: formatDate(activeClosing.previous_open_date) })}
                 </button>
               </div>
             )}
@@ -619,10 +664,7 @@ export default function DailyClosingPage() {
             {!isClosed && activeClosing.opening_cash_status === "first_day" && (
               <div className="rounded-2xl bg-blue-50 border border-blue-100 px-4 py-3 flex items-start gap-2.5 text-xs text-brand-navy">
                 <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  This is your first recorded business day. Enter your starting drawer opening cash
-                  to begin reconciliation.
-                </span>
+                <span>{t("closing.firstDayHint")}</span>
               </div>
             )}
 
@@ -646,7 +688,7 @@ export default function DailyClosingPage() {
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <span className="text-sm text-slate-700">Opening cash</span>
+                    <span className="text-sm text-slate-700">{t("closing.openingCash")}</span>
                     {provenanceLabel && (
                       <p className="text-xs text-slate-600">{provenanceLabel}</p>
                     )}
@@ -657,7 +699,7 @@ export default function DailyClosingPage() {
                       <span className="text-sm font-semibold text-slate-900">
                         {activeClosing.opening_cash !== null
                           ? formatCurrency(activeClosing.opening_cash)
-                          : "Not set"}
+                          : t("common.notSet")}
                       </span>
                       {!isClosed && (
                         <button
@@ -667,11 +709,11 @@ export default function DailyClosingPage() {
                             setOpeningInput(activeClosing.opening_cash ?? "");
                             setEditingOpening(true);
                           }}
-                          aria-label="Edit opening cash"
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-brand-blue hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+                          aria-label={t("common.editOpeningCashAria")}
+                          className="min-h-[38px] inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-brand-blue hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                         >
                           <Pencil className="h-3 w-3" aria-hidden="true" />
-                          <span>Edit</span>
+                          <span>{t("common.edit")}</span>
                         </button>
                       )}
                     </div>
@@ -689,7 +731,7 @@ export default function DailyClosingPage() {
                           type="text"
                           inputMode="decimal"
                           disabled={isMutating}
-                          aria-label="Opening cash amount"
+                          aria-label={t("closing.openingCashAmount")}
                           aria-invalid={Boolean(openingError)}
                           aria-describedby={openingError ? "opening-cash-error" : undefined}
                           value={openingInput}
@@ -711,7 +753,7 @@ export default function DailyClosingPage() {
                         className="rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 inline-flex items-center gap-1.5"
                       >
                         {savingOpening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        <span>Save</span>
+                        <span>{t("common.save")}</span>
                       </button>
                       {activeClosing.opening_cash !== null && (
                         <button
@@ -724,7 +766,7 @@ export default function DailyClosingPage() {
                           }}
                           className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                         >
-                          Cancel
+                          {t("common.cancel")}
                         </button>
                       )}
                     </div>
@@ -737,15 +779,31 @@ export default function DailyClosingPage() {
                 )}
 
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-600">Cash income</span>
+                  <span className="text-slate-600">{t("closing.cashIncome")}</span>
                   <span className="font-semibold text-emerald-700">
-                    + {formatCurrency(activeClosing.cash_income)}
+                    + {formatMoney(activeClosing.cash_income)}
                   </span>
                 </div>
+                {!/^0+(?:\.0+)?$/.test(String(activeClosing.credit_initial_cash ?? "0.00")) && (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-600">{t("closing.creditInitialCash")}</span>
+                    <span className="font-semibold text-emerald-700">
+                      + {formatMoney(activeClosing.credit_initial_cash)}
+                    </span>
+                  </div>
+                )}
+                {!/^0+(?:\.0+)?$/.test(String(activeClosing.credit_repayments_cash ?? "0.00")) && (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-600">{t("closing.creditRepaymentsCash")}</span>
+                    <span className="font-semibold text-emerald-700">
+                      + {formatMoney(activeClosing.credit_repayments_cash)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-600">Cash expenses</span>
+                  <span className="text-slate-600">{t("closing.cashExpenses")}</span>
                   <span className="font-semibold text-red-600">
-                    − {formatCurrency(activeClosing.cash_expenses)}
+                    − {formatMoney(activeClosing.cash_expenses)}
                   </span>
                 </div>
                 {(() => {
@@ -762,25 +820,25 @@ export default function DailyClosingPage() {
                     <div className="pt-2 border-t border-slate-100 space-y-2">
                       {isNonZero(bw) && (
                         <div className="flex items-center justify-between text-sm">
-                          <span className="text-slate-600">Bank withdrawals</span>
+                          <span className="text-slate-600">{t("closing.bankWithdrawals")}</span>
                           <span className="font-semibold text-teal-700">+ {formatCurrency(bw)}</span>
                         </div>
                       )}
                       {isNonZero(oc) && (
                         <div className="flex items-center justify-between text-sm">
-                          <span className="text-slate-600">Owner contributions</span>
+                          <span className="text-slate-600">{t("closing.ownerContributions")}</span>
                           <span className="font-semibold text-teal-700">+ {formatCurrency(oc)}</span>
                         </div>
                       )}
                       {isNonZero(bd) && (
                         <div className="flex items-center justify-between text-sm">
-                          <span className="text-slate-600">Bank deposits</span>
+                          <span className="text-slate-600">{t("closing.bankDeposits")}</span>
                           <span className="font-semibold text-amber-800">− {formatCurrency(bd)}</span>
                         </div>
                       )}
                       {isNonZero(ow) && (
                         <div className="flex items-center justify-between text-sm">
-                          <span className="text-slate-600">Personal withdrawals</span>
+                          <span className="text-slate-600">{t("closing.ownerWithdrawals")}</span>
                           <span className="font-semibold text-amber-800">− {formatCurrency(ow)}</span>
                         </div>
                       )}
@@ -802,12 +860,21 @@ export default function DailyClosingPage() {
                     val !== null &&
                     !/^0+(?:\.0+)?$/.test(String(val).trim())
                 );
+                const hasCreditCash = [
+                  activeClosing.credit_initial_cash,
+                  activeClosing.credit_repayments_cash,
+                ].some(
+                  (val) =>
+                    val !== undefined &&
+                    val !== null &&
+                    !/^0+(?:\.0+)?$/.test(String(val).trim())
+                );
                 const isNegativeExpected =
                   displayedExpectedCash !== null && String(displayedExpectedCash).startsWith("-");
                 return (
                   <div className="pt-4 border-t border-slate-200 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-base font-bold text-slate-900">Expected cash (A)</span>
+                      <span className="text-base font-bold text-slate-900">{t("closing.expectedCashA")}</span>
                       <span
                         className={`text-xl font-bold ${
                           isNegativeExpected ? "text-amber-700" : "text-brand-blue"
@@ -820,13 +887,14 @@ export default function DailyClosingPage() {
                     </div>
                     <p className="text-xs text-slate-600">
                       {hasMovements
-                        ? "A = Opening cash + Cash income − Cash expenses + Bank withdrawals + Owner contributions − Bank deposits − Personal withdrawals"
-                        : "A = Opening cash + Cash income − Cash expenses"}
+                        ? t("closing.equationFull")
+                        : hasCreditCash
+                          ? t("closing.equationWithCredit")
+                          : t("closing.equationSimple")}
                     </p>
                     {isNegativeExpected && (
                       <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
-                        Expected drawer cash is negative based on your opening cash and recorded cash
-                        movements. Review your opening cash and cash movement entries before closing.
+                        {t("closing.negativeExpectedNote")}
                       </p>
                     )}
                   </div>
@@ -838,7 +906,7 @@ export default function DailyClosingPage() {
                 <div className="space-y-1.5">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <label htmlFor="counted-cash" className="text-sm font-medium text-slate-800">
-                      Counted cash (B)
+                      {t("closing.countedCashB")}
                     </label>
                     <div className="relative sm:w-52">
                       <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
@@ -869,16 +937,16 @@ export default function DailyClosingPage() {
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <p id="counted-cash-hint" className="text-xs text-brand-blue">
-                      Enter the actual cash counted
+                      {t("closing.countedHint")}
                     </p>
                     {!isClosed && (
                       <button
                         type="button"
                         disabled={isMutating}
                         onClick={handleSaveCountedDraft}
-                        className="text-xs font-semibold text-slate-700 hover:text-brand-blue underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue disabled:opacity-50"
+                        className="min-h-[38px] px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-brand-blue underline rounded-lg hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue disabled:opacity-50"
                       >
-                        {savingCount ? "Saving count..." : "Save count draft"}
+                        {savingCount ? t("closing.savingCount") : t("closing.saveCountDraft")}
                       </button>
                     )}
                   </div>
@@ -892,37 +960,59 @@ export default function DailyClosingPage() {
                 {/* Difference (B - A) */}
                 <div className="pt-4 border-t border-slate-200 space-y-1">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm font-bold text-slate-900">Difference (B − A)</span>
+                    <span className="text-sm font-bold text-slate-900">{t("closing.differenceBA")}</span>
                     <div className="text-right space-y-1">
                       <p
-                        className={`text-lg font-bold ${
+                        className={`text-lg font-bold tabular-nums ${
                           isShortfall
                             ? "text-red-600"
                             : isOverage
-                              ? "text-emerald-700"
+                              ? "text-amber-800"
                               : "text-slate-900"
                         }`}
                       >
-                        {displayedDifference !== null ? formatCurrency(displayedDifference) : "—"}
+                        {displayedDifference !== null
+                          ? formatCurrency(displayedDifference, { signed: true })
+                          : "—"}
                       </p>
-                      <DifferenceBadge status={displayedDifferenceStatus} />
+                      <DifferenceBadge status={displayedDifferenceStatus} t={t} />
                     </div>
                   </div>
-                  <p className="text-xs text-slate-600">B − A = Counted cash − Expected cash</p>
+                  <p className="text-xs text-slate-600">{t("closing.differenceEquation")}</p>
                 </div>
 
-                {/* Digital Payments Info Box matching Page 3 */}
                 <div className="rounded-xl bg-blue-50 border border-blue-100 px-4 py-3 flex items-start gap-2.5 text-xs text-brand-navy">
                   <Info className="h-4 w-4 text-brand-blue shrink-0 mt-0.5" aria-hidden="true" />
-                  <div className="space-y-0.5">
-                    <p className="font-semibold">Only cash transactions affect physical cash.</p>
+                  <div className="space-y-1">
+                    <p className="font-semibold">{t("closing.digitalInfoTitle")}</p>
                     <p className="text-slate-600">
-                      Card ({formatCurrency(activeClosing.card_income)} in /{" "}
-                      {formatCurrency(activeClosing.card_expenses)} out) and Mobile Money (
-                      {formatCurrency(activeClosing.mobile_money_income)} in /{" "}
-                      {formatCurrency(activeClosing.mobile_money_expenses)} out) do not impact cash in
-                      hand.
+                      {t("closing.digitalInfoBody", {
+                        cardIn: formatMoney(activeClosing.card_income),
+                        cardOut: formatMoney(activeClosing.card_expenses),
+                        momoIn: formatMoney(activeClosing.mobile_money_income),
+                        momoOut: formatMoney(activeClosing.mobile_money_expenses),
+                      })}
                     </p>
+                    {activeClosing.credit_metrics_available === false ? (
+                      <p className="text-slate-600 italic">{t("closing.legacySnapshotNote")}</p>
+                    ) : (() => {
+                      const cb = computeCreditPaymentBreakdown(activeClosing);
+                      return (
+                        <p className="text-slate-700">
+                          {t("closing.creditInfoLine", {
+                            issued: formatMoney(cb.issued),
+                            paidAtSale: formatMoney(cb.paidAtSale),
+                            unpaid: formatMoney(cb.unpaidAtSale),
+                            repaid: formatMoney(cb.totalPayments),
+                            laterRepaid: formatMoney(cb.laterRepayments),
+                            cashRepaid: formatMoney(cb.cashRepaid),
+                            digitalRepaid: formatMoney(cb.digitalRepaid),
+                            date: formatDate(activeClosing.business_date),
+                            outstanding: formatMoney(activeClosing.outstanding_credit_as_of_date ?? "0.00"),
+                          })}
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -941,7 +1031,7 @@ export default function DailyClosingPage() {
                     onClick={() => setSummaryModalOpen(true)}
                     className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover text-white font-semibold text-sm py-3 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors"
                   >
-                    View closing summary
+                    {t("closing.viewClosingSummary")}
                   </button>
                 ) : (
                   <button
@@ -950,12 +1040,13 @@ export default function DailyClosingPage() {
                     className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-3 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors inline-flex items-center justify-center gap-2"
                   >
                     {closingDay && <Loader2 className="h-4 w-4 animate-spin" />}
-                    <span>Confirm daily closing</span>
+                    <span>{t("closing.confirmDailyClosing")}</span>
                   </button>
                 )}
               </form>
             </div>
           </div>
+          </>
         )
       )}
 
@@ -971,9 +1062,9 @@ export default function DailyClosingPage() {
 
       <ConfirmDialog
         open={renderState.reopenConfirmOpen}
-        title="Reopen business day?"
-        description={`Reopening ${formatBusinessDate(businessDate)} will unlock transactions and clear the current closing snapshot. You will need to close the day again after making corrections.`}
-        confirmLabel="Reopen day"
+        title={t("closing.reopenConfirmTitle")}
+        description={t("closing.reopenConfirmDesc", { date: formatDate(businessDate) })}
+        confirmLabel={t("closing.reopenDay")}
         loading={reopening}
         error={renderState.reopenError}
         onCancel={() => {

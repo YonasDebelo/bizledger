@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
+import LanguageSwitcher from "../components/common/LanguageSwitcher";
 import { useAuth } from "../context/AuthContext";
+import { useI18n } from "../context/I18nContext";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function AuthPage() {
   const { login, register } = useAuth();
+  const { t, tError } = useI18n();
   const [mode, setMode] = useState("login"); // "login" | "register"
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -35,10 +38,10 @@ export default function AuthPage() {
   function validateLogin() {
     const errors = {};
     if (!EMAIL_PATTERN.test(loginForm.email.trim())) {
-      errors.email = "Please enter a valid email address.";
+      errors.email = t("auth.invalidEmail");
     }
     if (!loginForm.password) {
-      errors.password = "Please enter your password.";
+      errors.password = t("auth.passwordRequired");
     }
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
@@ -47,16 +50,16 @@ export default function AuthPage() {
   function validateRegister() {
     const errors = {};
     if (!registerForm.full_name.trim()) {
-      errors.full_name = "Please enter your name.";
+      errors.full_name = t("auth.nameRequired");
     }
     if (!registerForm.store_name.trim()) {
-      errors.store_name = "Please enter your store name.";
+      errors.store_name = t("auth.storeRequired");
     }
     if (!EMAIL_PATTERN.test(registerForm.email.trim())) {
-      errors.email = "Please enter a valid email address.";
+      errors.email = t("auth.invalidEmail");
     }
     if (registerForm.password.length < 8) {
-      errors.password = "Password must be at least 8 characters.";
+      errors.password = t("auth.passwordMin");
     }
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
@@ -75,7 +78,7 @@ export default function AuthPage() {
         remember_me: loginForm.remember_me,
       });
     } catch (err) {
-      setServerError(err.message || "Incorrect email or password. Please try again.");
+      setServerError(err?.status === 401 ? t("auth.loginFailed") : tError(err, "auth.loginFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -95,54 +98,76 @@ export default function AuthPage() {
         password: registerForm.password,
       });
     } catch (err) {
-      setServerError(err.message || "Unable to create account. Please try again.");
+      setServerError(tError(err, "auth.registerFailed"));
     } finally {
       setSubmitting(false);
     }
   }
 
+  function handleTabKeyDown(event) {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const nextMode = mode === "login" ? "register" : "login";
+      switchMode(nextMode);
+      const nextId = nextMode === "login" ? "tab-login" : "tab-register";
+      document.getElementById(nextId)?.focus();
+    }
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-10">
+    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4 py-8 gap-4">
+      <div className="w-full max-w-[440px] flex justify-end">
+        <LanguageSwitcher id="auth-language-select" />
+      </div>
+
       <div className="w-full max-w-[440px] rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
-        {/* Top Tab Bar matching Pages 7–10 & 14 */}
-        <div role="tablist" aria-label="Authentication mode" className="grid grid-cols-2 border-b border-slate-200">
+        <div role="tablist" aria-label={t("auth.modeLabel")} className="grid grid-cols-2 border-b border-slate-200">
           <button
             type="button"
             role="tab"
             id="tab-login"
+            aria-controls="auth-panel"
             aria-selected={mode === "login"}
+            tabIndex={mode === "login" ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
             onClick={() => switchMode("login")}
-            className={`py-4 text-sm font-semibold transition-colors border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue ${
+            className={`min-h-[48px] py-3.5 text-sm font-semibold transition-colors border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue ${
               mode === "login"
                 ? "text-brand-navy border-brand-blue"
                 : "text-slate-600 border-transparent hover:text-slate-800"
             }`}
           >
-            Login
+            {t("auth.loginTab")}
           </button>
           <button
             type="button"
             role="tab"
             id="tab-register"
+            aria-controls="auth-panel"
             aria-selected={mode === "register"}
+            tabIndex={mode === "register" ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
             onClick={() => switchMode("register")}
-            className={`py-4 text-sm font-semibold transition-colors border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue ${
+            className={`min-h-[48px] py-3.5 text-sm font-semibold transition-colors border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue ${
               mode === "register"
                 ? "text-brand-navy border-brand-blue"
                 : "text-slate-600 border-transparent hover:text-slate-800"
             }`}
           >
-            Create account
+            {t("auth.registerTab")}
           </button>
         </div>
 
-        <div className="p-7 sm:p-8">
+        <div
+          id="auth-panel"
+          role="tabpanel"
+          aria-labelledby={mode === "login" ? "tab-login" : "tab-register"}
+          className="p-6 sm:p-8"
+        >
           <div className="text-center mb-6">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">BizLedger</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">{t("common.appName")}</h1>
             <p className="mt-1.5 text-sm text-slate-600">
-              {mode === "login"
-                ? "Sign in to continue to your account"
-                : "Create your store account"}
+              {mode === "login" ? t("auth.loginSubtitle") : t("auth.registerSubtitle")}
             </p>
           </div>
 
@@ -150,7 +175,7 @@ export default function AuthPage() {
             <form onSubmit={handleLoginSubmit} noValidate className="space-y-4">
               <div>
                 <label htmlFor="login-email" className="block text-sm font-medium text-slate-800 mb-1.5">
-                  Email address
+                  {t("auth.emailLabel")}
                 </label>
                 <input
                   id="login-email"
@@ -162,8 +187,9 @@ export default function AuthPage() {
                   onChange={(e) => {
                     setLoginForm({ ...loginForm, email: e.target.value });
                     if (fieldErrors.email) setFieldErrors({ ...fieldErrors, email: "" });
+                    if (serverError) setServerError("");
                   }}
-                  placeholder="you@example.com"
+                  placeholder={t("auth.emailPlaceholder")}
                   className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                     fieldErrors.email
                       ? "border-red-500 focus:border-red-500"
@@ -179,7 +205,7 @@ export default function AuthPage() {
 
               <div>
                 <label htmlFor="login-password" className="block text-sm font-medium text-slate-800 mb-1.5">
-                  Password
+                  {t("auth.passwordLabel")}
                 </label>
                 <div className="relative">
                   <input
@@ -194,9 +220,10 @@ export default function AuthPage() {
                     onChange={(e) => {
                       setLoginForm({ ...loginForm, password: e.target.value });
                       if (fieldErrors.password) setFieldErrors({ ...fieldErrors, password: "" });
+                      if (serverError) setServerError("");
                     }}
-                    placeholder="Enter your password"
-                    className={`w-full rounded-xl border px-3.5 py-2.5 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
+                    placeholder={t("auth.passwordPlaceholder")}
+                    className={`w-full rounded-xl border px-3.5 py-2.5 pr-12 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                       fieldErrors.password || serverError
                         ? "border-red-500 focus:border-red-500"
                         : "border-slate-300 focus:border-brand-blue"
@@ -204,9 +231,9 @@ export default function AuthPage() {
                   />
                   <button
                     type="button"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-500 hover:text-slate-700 rounded-r-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+                    className="absolute inset-y-0 right-0 flex items-center justify-center w-11 text-slate-500 hover:text-slate-700 rounded-r-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -218,14 +245,14 @@ export default function AuthPage() {
                 )}
               </div>
 
-              <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none">
+              <label className="min-h-[40px] inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={loginForm.remember_me}
                   onChange={(e) => setLoginForm({ ...loginForm, remember_me: e.target.checked })}
                   className="h-4 w-4 rounded border-slate-300 text-brand-blue focus:ring-brand-blue"
                 />
-                <span>Remember me</span>
+                <span>{t("auth.rememberMe")}</span>
               </label>
 
               <button
@@ -234,12 +261,12 @@ export default function AuthPage() {
                 className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>Log in</span>
+                <span>{t("auth.loginButton")}</span>
               </button>
 
               <div className="relative py-1 flex items-center">
                 <div className="flex-grow border-t border-slate-200" />
-                <span className="px-3 text-xs text-slate-500">or</span>
+                <span className="px-3 text-xs text-slate-500">{t("common.or")}</span>
                 <div className="flex-grow border-t border-slate-200" />
               </div>
 
@@ -248,14 +275,14 @@ export default function AuthPage() {
                 onClick={() => switchMode("register")}
                 className="w-full rounded-xl border border-brand-blue text-brand-blue hover:bg-blue-50/60 font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
               >
-                Create account
+                {t("auth.registerButton")}
               </button>
             </form>
           ) : (
             <form onSubmit={handleRegisterSubmit} noValidate className="space-y-4">
               <div>
                 <label htmlFor="reg-name" className="block text-sm font-medium text-slate-800 mb-1.5">
-                  Your name
+                  {t("auth.nameLabel")}
                 </label>
                 <input
                   id="reg-name"
@@ -268,7 +295,7 @@ export default function AuthPage() {
                     setRegisterForm({ ...registerForm, full_name: e.target.value });
                     if (fieldErrors.full_name) setFieldErrors({ ...fieldErrors, full_name: "" });
                   }}
-                  placeholder="Abebe Bikila"
+                  placeholder={t("auth.namePlaceholder")}
                   className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                     fieldErrors.full_name
                       ? "border-red-500 focus:border-red-500"
@@ -284,7 +311,7 @@ export default function AuthPage() {
 
               <div>
                 <label htmlFor="reg-store" className="block text-sm font-medium text-slate-800 mb-1.5">
-                  Store name
+                  {t("auth.storeNameLabel")}
                 </label>
                 <input
                   id="reg-store"
@@ -296,7 +323,7 @@ export default function AuthPage() {
                     setRegisterForm({ ...registerForm, store_name: e.target.value });
                     if (fieldErrors.store_name) setFieldErrors({ ...fieldErrors, store_name: "" });
                   }}
-                  placeholder="Main Store"
+                  placeholder={t("auth.storeNamePlaceholder")}
                   className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                     fieldErrors.store_name
                       ? "border-red-500 focus:border-red-500"
@@ -312,7 +339,7 @@ export default function AuthPage() {
 
               <div>
                 <label htmlFor="reg-email" className="block text-sm font-medium text-slate-800 mb-1.5">
-                  Email address
+                  {t("auth.emailLabel")}
                 </label>
                 <input
                   id="reg-email"
@@ -325,7 +352,7 @@ export default function AuthPage() {
                     setRegisterForm({ ...registerForm, email: e.target.value });
                     if (fieldErrors.email) setFieldErrors({ ...fieldErrors, email: "" });
                   }}
-                  placeholder="you@example.com"
+                  placeholder={t("auth.emailPlaceholder")}
                   className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                     fieldErrors.email
                       ? "border-red-500 focus:border-red-500"
@@ -341,7 +368,7 @@ export default function AuthPage() {
 
               <div>
                 <label htmlFor="reg-password" className="block text-sm font-medium text-slate-800 mb-1.5">
-                  Password
+                  {t("auth.passwordLabel")}
                 </label>
                 <div className="relative">
                   <input
@@ -355,8 +382,8 @@ export default function AuthPage() {
                       setRegisterForm({ ...registerForm, password: e.target.value });
                       if (fieldErrors.password) setFieldErrors({ ...fieldErrors, password: "" });
                     }}
-                    placeholder="At least 8 characters"
-                    className={`w-full rounded-xl border px-3.5 py-2.5 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
+                    placeholder={t("auth.newPasswordPlaceholder")}
+                    className={`w-full rounded-xl border px-3.5 py-2.5 pr-12 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/20 ${
                       fieldErrors.password
                         ? "border-red-500 focus:border-red-500"
                         : "border-slate-300 focus:border-brand-blue"
@@ -364,9 +391,9 @@ export default function AuthPage() {
                   />
                   <button
                     type="button"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-500 hover:text-slate-700 rounded-r-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+                    className="absolute inset-y-0 right-0 flex items-center justify-center w-11 text-slate-500 hover:text-slate-700 rounded-r-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -390,17 +417,17 @@ export default function AuthPage() {
                 className="w-full rounded-xl bg-brand-blue hover:bg-brand-blueHover disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 transition-colors flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>Create account</span>
+                <span>{t("auth.registerButton")}</span>
               </button>
 
               <p className="text-center text-sm text-slate-600 pt-1">
-                Already have an account?{" "}
+                {t("auth.alreadyHaveAccount")}{" "}
                 <button
                   type="button"
                   onClick={() => switchMode("login")}
-                  className="font-medium text-brand-blue hover:underline"
+                  className="font-medium text-brand-blue hover:underline py-1.5 px-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
                 >
-                  Log in
+                  {t("auth.loginButton")}
                 </button>
               </p>
             </form>

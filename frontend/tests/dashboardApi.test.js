@@ -42,4 +42,25 @@ describe("dashboardApi client", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it("forwards AbortSignal to fetch when provided", async () => {
+    const prevFetch = globalThis.fetch;
+    let receivedSignal = null;
+    const controller = new AbortController();
+
+    globalThis.fetch = async (_url, init) => {
+      receivedSignal = init.signal;
+      return new Response(JSON.stringify({ business_date: "2025-05-20" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    try {
+      await dashboardApi.getSummary("2025-05-20", { signal: controller.signal });
+      assert.equal(receivedSignal, controller.signal);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
 });

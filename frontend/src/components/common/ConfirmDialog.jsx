@@ -1,17 +1,19 @@
 import { useRef } from "react";
 import { AlertTriangle, Loader2, X } from "lucide-react";
+import { useI18n } from "../../context/I18nContext";
 import { useModalAccessibility } from "../../hooks/useModalAccessibility";
 
 export default function ConfirmDialog({
   open,
   title,
   description,
-  confirmLabel = "Delete",
+  confirmLabel,
   loading = false,
   error = "",
   onCancel,
   onConfirm,
 }) {
+  const { t } = useI18n();
   const containerRef = useRef(null);
   const cancelBtnRef = useRef(null);
 
@@ -57,10 +59,10 @@ export default function ConfirmDialog({
           </div>
           <button
             type="button"
-            aria-label="Close dialog"
+            aria-label={t("common.close")}
             onClick={onCancel}
             disabled={loading}
-            className="text-slate-500 hover:text-slate-700 p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-500 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
           >
             <X className="h-5 w-5" />
           </button>
@@ -81,18 +83,18 @@ export default function ConfirmDialog({
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+            className="min-h-[42px] rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             type="button"
             onClick={onConfirm}
             disabled={loading}
-            className="rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 transition-colors inline-flex items-center gap-2"
+            className="min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 transition-colors inline-flex items-center gap-2"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>{confirmLabel}</span>
+            <span>{confirmLabel || t("common.delete")}</span>
           </button>
         </div>
       </div>

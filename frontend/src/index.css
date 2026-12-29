@@ -37,3 +37,50 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+.print-only-summary {
+  display: none;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 14mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11pt !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print,
+  aside,
+  header:not(.print-keep-header),
+  nav[aria-label="Mobile and tablet navigation"],
+  [role="dialog"],
+  a[href="#main-content"] {
+    display: none !important;
+  }
+
+  .print-layout-reset {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+
+  .print-only-summary {
+    display: block !important;
+    width: 100% !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

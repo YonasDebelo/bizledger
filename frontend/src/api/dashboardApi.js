@@ -1,8 +1,9 @@
 import { apiRequest } from "./client.js";
 
 export const dashboardApi = {
-  getSummary(businessDate) {
+  getSummary(businessDate, options = {}) {
     const query = new URLSearchParams({ date: businessDate }).toString();
-    return apiRequest(`/api/dashboard?${query}`);
+    const requestOptions = options?.signal ? { signal: options.signal } : undefined;
+    return apiRequest(`/api/dashboard?${query}`, requestOptions);
   },
 };
