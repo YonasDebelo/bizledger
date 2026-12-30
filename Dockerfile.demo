@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+# Single-origin public portfolio demo image for Render Free Web Service (or any OCI host
+# supplying dynamic $PORT). Builds the React/Vite frontend and serves compiled static assets
+# plus FastAPI /api/* routes from one HTTPS origin. Commercial production Dockerfiles
+# (backend/Dockerfile, frontend/Dockerfile) remain unchanged.
+
+FROM node:24-alpine AS frontend-builder
+
+WORKDIR /frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/index.html frontend/vite.config.js frontend/tailwind.config.js frontend/postcss.config.js ./
+COPY frontend/src ./src
+
+RUN npm run build
+
+
+FROM python:3.12-slim AS backend-builder
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.3 /uv /bin/uv
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0
+
+WORKDIR /app
+
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev --no-editable
+
+
+FROM python:3.12-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 bizledger \
+    && useradd --system --uid 10001 --gid bizledger --no-create-home --shell /usr/sbin/nologin bizledger
+
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PORT=8000 \
+    SERVE_SPA=true \
+    SPA_DIST_DIR=/app/static
+
+WORKDIR /app
+
+COPY --from=backend-builder /app/.venv /app/.venv
+COPY backend/alembic.ini ./alembic.ini
+COPY backend/alembic ./alembic
+COPY backend/app ./app
+COPY --from=frontend-builder /frontend/dist /app/static
+
+USER bizledger
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import json, os, sys, urllib.request; port = os.environ.get('PORT', '8000'); hosts = json.loads(os.environ.get('ALLOWED_HOSTS', '[\"localhost\"]')); req = urllib.request.Request(f'http://127.0.0.1:{port}/api/health', headers={'Host': hosts[0]}); resp = urllib.request.urlopen(req, timeout=4); sys.exit(0 if resp.status == 200 else 1)"
+
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --no-proxy-headers --workers 1 --timeout-graceful-shutdown 15"]

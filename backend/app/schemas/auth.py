@@ -44,7 +44,9 @@ class UserPublic(BaseModel):
     id: int
     full_name: str
     store_name: str
-    email: EmailStr
+    email: str
     created_at: datetime
+    is_demo: bool = False
+    demo_expires_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)

@@ -31,6 +31,12 @@ _MAX_REQUEST_LIMIT = 10_000
 _MAX_WINDOW_SECONDS = 86_400  # 24 hours
 _MAX_REDIS_TIMEOUT_SECONDS = 30.0
 _MAX_RESERVATION_LEASE_SECONDS = 600  # 10 minutes
+_MAX_DEMO_SESSION_MINUTES = 1_440  # 24 hours
+_MAX_DEMO_WORKSPACES = 1_000
+_MAX_DEMO_CLEANUP_BATCH = 100
+_MAX_DB_POOL_SIZE = 50
+_MAX_DB_POOL_RECYCLE_SECONDS = 3_600
+_MAX_DB_POOL_TIMEOUT_SECONDS = 60
 
 
 def _is_local_or_loopback_host(host: str | None, *, allow_dot_local: bool = True) -> bool:
@@ -57,6 +63,10 @@ class Settings(BaseSettings):
     APP_NAME: str = "BizLedger"
     ENV: str = "development"
     DATABASE_URL: str = "postgresql+psycopg://bizledger:bizledger@localhost:5432/bizledger"
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 5
+    DB_POOL_RECYCLE_SECONDS: int = 300
+    DB_POOL_TIMEOUT_SECONDS: int = 10
 
     JWT_SECRET_KEY: str = _DEV_JWT_SECRET_DEFAULT
     JWT_ALGORITHM: str = "HS256"
@@ -88,6 +98,18 @@ class Settings(BaseSettings):
     REDIS_SOCKET_TIMEOUT_SECONDS: float = 1.0
     LOGIN_RESERVATION_LEASE_SECONDS: int = 120
 
+    # Public portfolio demo mode (explicit server-controlled opt-in; disabled by default).
+    DEMO_MODE: bool = False
+    DEMO_SESSION_EXPIRE_MINUTES: int = 120
+    DEMO_MAX_ACTIVE_WORKSPACES: int = 100
+    DEMO_CREATE_IP_LIMIT: int = 10
+    DEMO_CREATE_IP_WINDOW_SECONDS: int = 3600
+    DEMO_CLEANUP_BATCH_SIZE: int = 10
+
+    # Single-origin SPA static file serving (disabled by default; used by Demo deployment).
+    SERVE_SPA: bool = False
+    SPA_DIST_DIR: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -113,6 +135,10 @@ class Settings(BaseSettings):
         return self.is_production or self.COOKIE_SECURE
 
     @field_validator(
+        "DB_POOL_SIZE",
+        "DB_MAX_OVERFLOW",
+        "DB_POOL_RECYCLE_SECONDS",
+        "DB_POOL_TIMEOUT_SECONDS",
         "LOGIN_IP_LIMIT",
         "LOGIN_IP_WINDOW_SECONDS",
         "LOGIN_ACCOUNT_IP_FAILURE_LIMIT",
@@ -120,6 +146,11 @@ class Settings(BaseSettings):
         "REGISTER_IP_LIMIT",
         "REGISTER_IP_WINDOW_SECONDS",
         "LOGIN_RESERVATION_LEASE_SECONDS",
+        "DEMO_SESSION_EXPIRE_MINUTES",
+        "DEMO_MAX_ACTIVE_WORKSPACES",
+        "DEMO_CREATE_IP_LIMIT",
+        "DEMO_CREATE_IP_WINDOW_SECONDS",
+        "DEMO_CLEANUP_BATCH_SIZE",
         mode="before",
     )
     @classmethod
@@ -194,6 +225,8 @@ class Settings(BaseSettings):
         self._validate_and_normalize_allowed_hosts(provided_fields)
         self._validate_and_normalize_trusted_proxies()
         self._validate_rate_limit_settings(provided_fields)
+        self._validate_db_pool_settings()
+        self._validate_demo_and_spa_settings()
         return self
 
     def _validate_and_normalize_database_url(self, provided_fields: set[str]) -> None:
@@ -422,6 +455,7 @@ class Settings(BaseSettings):
             "LOGIN_IP_LIMIT",
             "LOGIN_ACCOUNT_IP_FAILURE_LIMIT",
             "REGISTER_IP_LIMIT",
+            "DEMO_CREATE_IP_LIMIT",
         ):
             val = getattr(self, field_name)
             if not (1 <= val <= _MAX_REQUEST_LIMIT):
@@ -433,6 +467,7 @@ class Settings(BaseSettings):
             "LOGIN_IP_WINDOW_SECONDS",
             "LOGIN_ACCOUNT_IP_WINDOW_SECONDS",
             "REGISTER_IP_WINDOW_SECONDS",
+            "DEMO_CREATE_IP_WINDOW_SECONDS",
         ):
             val = getattr(self, field_name)
             if not (1 <= val <= _MAX_WINDOW_SECONDS):
@@ -545,6 +580,46 @@ class Settings(BaseSettings):
                 )
 
         self.REDIS_URL = SecretStr(raw_url)
+
+    def _validate_db_pool_settings(self) -> None:
+        if not (1 <= self.DB_POOL_SIZE <= _MAX_DB_POOL_SIZE):
+            raise ValueError(f"DB_POOL_SIZE must be between 1 and {_MAX_DB_POOL_SIZE}")
+        if not (0 <= self.DB_MAX_OVERFLOW <= _MAX_DB_POOL_SIZE):
+            raise ValueError(f"DB_MAX_OVERFLOW must be between 0 and {_MAX_DB_POOL_SIZE}")
+        if not (30 <= self.DB_POOL_RECYCLE_SECONDS <= _MAX_DB_POOL_RECYCLE_SECONDS):
+            raise ValueError(
+                f"DB_POOL_RECYCLE_SECONDS must be between 30 and {_MAX_DB_POOL_RECYCLE_SECONDS}"
+            )
+        if not (1 <= self.DB_POOL_TIMEOUT_SECONDS <= _MAX_DB_POOL_TIMEOUT_SECONDS):
+            raise ValueError(
+                f"DB_POOL_TIMEOUT_SECONDS must be between 1 and {_MAX_DB_POOL_TIMEOUT_SECONDS}"
+            )
+
+    def _validate_demo_and_spa_settings(self) -> None:
+        if not (5 <= self.DEMO_SESSION_EXPIRE_MINUTES <= _MAX_DEMO_SESSION_MINUTES):
+            raise ValueError(
+                f"DEMO_SESSION_EXPIRE_MINUTES must be between 5 and {_MAX_DEMO_SESSION_MINUTES}"
+            )
+        if not (1 <= self.DEMO_MAX_ACTIVE_WORKSPACES <= _MAX_DEMO_WORKSPACES):
+            raise ValueError(
+                f"DEMO_MAX_ACTIVE_WORKSPACES must be between 1 and {_MAX_DEMO_WORKSPACES}"
+            )
+        if not (1 <= self.DEMO_CLEANUP_BATCH_SIZE <= _MAX_DEMO_CLEANUP_BATCH):
+            raise ValueError(
+                f"DEMO_CLEANUP_BATCH_SIZE must be between 1 and {_MAX_DEMO_CLEANUP_BATCH}"
+            )
+
+        if self.SPA_DIST_DIR is not None:
+            cleaned_dir = self.SPA_DIST_DIR.strip()
+            self.SPA_DIST_DIR = cleaned_dir or None
+
+        if self.SERVE_SPA and self.SPA_DIST_DIR is None:
+            raise ValueError("SPA_DIST_DIR must be configured when SERVE_SPA is enabled")
+
+        if self.is_production and self.DEMO_MODE and self.DEMO_SESSION_EXPIRE_MINUTES > 720:
+            raise ValueError(
+                "DEMO_SESSION_EXPIRE_MINUTES cannot exceed 720 minutes in production"
+            )
 
 
 @lru_cache

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { authApi } from "../api/authApi";
+import { demoApi } from "../api/demoApi";
 import { isAttemptOwnedByCurrentUser } from "../utils/transactionSubmission";
 
 const AuthContext = createContext(null);
@@ -8,6 +9,11 @@ const AUTH_CHANNEL_NAME = "bizledger-auth-session";
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
+  const [registrationEnabled, setRegistrationEnabled] = useState(true);
+  const [demoSessionTtlMinutes, setDemoSessionTtlMinutes] = useState(null);
+  const [sessionExpiredReason, setSessionExpiredReason] = useState(null);
+  const [demoDataVersion, setDemoDataVersion] = useState(0);
   const [unresolvedTxAttempt, setUnresolvedTxAttempt] = useState(null);
   const activeUserIdRef = useRef(null);
   activeUserIdRef.current = user?.id ?? null;
@@ -27,6 +33,9 @@ export function AuthProvider({ children }) {
     const nextUserId = nextUser?.id ?? null;
     activeUserIdRef.current = nextUserId;
     setUser(nextUser);
+    if (nextUser) {
+      setSessionExpiredReason(null);
+    }
     setUnresolvedTxAttempt((prev) => {
       if (!prev) return null;
       return isAttemptOwnedByCurrentUser({
@@ -38,22 +47,71 @@ export function AuthProvider({ children }) {
     });
   }, []);
 
-  const refreshUser = useCallback(async () => {
+  const refreshDemoStatus = useCallback(async () => {
     try {
-      const currentUser = await authApi.getMe();
-      syncUserState(currentUser);
-      return currentUser;
+      const statusData = await demoApi.getStatus();
+      const enabled = Boolean(statusData?.demo_mode);
+      setDemoMode(enabled);
+      setRegistrationEnabled(
+        typeof statusData?.registration_enabled === "boolean"
+          ? statusData.registration_enabled
+          : !enabled
+      );
+      setDemoSessionTtlMinutes(
+        typeof statusData?.session_ttl_minutes === "number"
+          ? statusData.session_ttl_minutes
+          : null
+      );
+      return statusData;
     } catch {
-      syncUserState(null);
+      // Keep safe commercial defaults if status probe temporarily fails.
       return null;
-    } finally {
-      setLoading(false);
     }
-  }, [syncUserState]);
+  }, []);
+
+  const refreshUser = useCallback(
+    async ({ settleLoading = true } = {}) => {
+      try {
+        const currentUser = await authApi.getMe();
+        syncUserState(currentUser);
+        return currentUser;
+      } catch (err) {
+        if (err?.status === 401 && err?.code === "DEMO_SESSION_EXPIRED") {
+          setSessionExpiredReason("demo_expired");
+        }
+        syncUserState(null);
+        return null;
+      } finally {
+        if (settleLoading) {
+          setLoading(false);
+        }
+      }
+    },
+    [syncUserState]
+  );
 
   useEffect(() => {
-    refreshUser();
-  }, [refreshUser]);
+    let active = true;
+    Promise.allSettled([refreshDemoStatus(), refreshUser({ settleLoading: false })]).finally(() => {
+      if (active) {
+        setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [refreshDemoStatus, refreshUser]);
+
+  useEffect(() => {
+    function handleDemoExpired() {
+      setSessionExpiredReason("demo_expired");
+      syncUserState(null);
+    }
+    window.addEventListener("bizledger:demo-expired", handleDemoExpired);
+    return () => {
+      window.removeEventListener("bizledger:demo-expired", handleDemoExpired);
+    };
+  }, [syncUserState]);
 
   useEffect(() => {
     let channel = null;
@@ -112,6 +170,10 @@ export function AuthProvider({ children }) {
     });
   }, []);
 
+  const clearSessionExpiredReason = useCallback(() => {
+    setSessionExpiredReason(null);
+  }, []);
+
   const login = useCallback(
     async (credentials) => {
       const authenticatedUser = await authApi.login(credentials);
@@ -132,14 +194,45 @@ export function AuthProvider({ children }) {
     [syncUserState, broadcastAuthChange]
   );
 
+  const launchDemo = useCallback(
+    async ({ idempotencyKey } = {}) => {
+      const demoUser = await demoApi.createSession({ idempotencyKey });
+      syncUserState(demoUser);
+      broadcastAuthChange(demoUser?.id ?? null);
+      return demoUser;
+    },
+    [syncUserState, broadcastAuthChange]
+  );
+
+  const resetDemo = useCallback(async () => {
+    const result = await demoApi.resetSession();
+    setUnresolvedTxAttempt(null);
+    setDemoDataVersion((prev) => prev + 1);
+    return result;
+  }, []);
+
+  const exitDemo = useCallback(async () => {
+    try {
+      await demoApi.exitSession();
+    } finally {
+      setSessionExpiredReason(null);
+      syncUserState(null);
+      broadcastAuthChange(null);
+    }
+  }, [syncUserState, broadcastAuthChange]);
+
   const logout = useCallback(async () => {
+    if (user?.is_demo) {
+      await exitDemo();
+      return;
+    }
     try {
       await authApi.logout();
     } finally {
       syncUserState(null);
       broadcastAuthChange(null);
     }
-  }, [syncUserState, broadcastAuthChange]);
+  }, [user?.is_demo, exitDemo, syncUserState, broadcastAuthChange]);
 
   const validUnresolvedAttempt =
     unresolvedTxAttempt &&
@@ -155,8 +248,17 @@ export function AuthProvider({ children }) {
       value={{
         user,
         loading,
+        demoMode,
+        registrationEnabled,
+        demoSessionTtlMinutes,
+        sessionExpiredReason,
+        clearSessionExpiredReason,
+        demoDataVersion,
         login,
         register,
+        launchDemo,
+        resetDemo,
+        exitDemo,
         logout,
         refreshUser,
         unresolvedTxAttempt: validUnresolvedAttempt,

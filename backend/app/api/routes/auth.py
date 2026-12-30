@@ -13,9 +13,11 @@ from app.api.deps import (
     get_current_user,
     get_current_user_for_mutation,
     get_rate_limiter,
+    get_request_settings,
     validate_request_origin,
 )
-from app.core.config import get_settings
+from app.api.errors import CodedHTTPException
+from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.rate_limiter import (
     InvalidReservationError,
@@ -111,52 +113,75 @@ async def _cleanup_login_reservation(
         )
 
 
-def _set_auth_cookies(response: Response, user_id: int, remember_me: bool) -> None:
-    settings = get_settings()
-    if remember_me:
-        token_ttl = timedelta(minutes=settings.JWT_EXPIRE_MINUTES)
+def set_auth_cookies(
+    response: Response,
+    user_id: int,
+    remember_me: bool,
+    *,
+    settings: Settings | None = None,
+    ttl_override: timedelta | None = None,
+) -> None:
+    resolved = settings or get_settings()
+    if ttl_override is not None:
+        token_ttl = ttl_override
         cookie_max_age: int | None = int(token_ttl.total_seconds())
+    elif remember_me:
+        token_ttl = timedelta(minutes=resolved.JWT_EXPIRE_MINUTES)
+        cookie_max_age = int(token_ttl.total_seconds())
     else:
-        token_ttl = timedelta(minutes=settings.JWT_SESSION_EXPIRE_MINUTES)
+        token_ttl = timedelta(minutes=resolved.JWT_SESSION_EXPIRE_MINUTES)
         cookie_max_age = None
 
     access_token = create_access_token(user_id=user_id, expires_delta=token_ttl)
     csrf_token = generate_csrf_token(user_id=user_id)
 
     response.set_cookie(
-        key=settings.ACCESS_COOKIE_NAME,
+        key=resolved.ACCESS_COOKIE_NAME,
         value=access_token,
         max_age=cookie_max_age,
         httponly=True,
-        secure=settings.effective_cookie_secure,
-        samesite=settings.COOKIE_SAMESITE,
+        secure=resolved.effective_cookie_secure,
+        samesite=resolved.COOKIE_SAMESITE,
         path="/",
     )
     response.set_cookie(
-        key=settings.CSRF_COOKIE_NAME,
+        key=resolved.CSRF_COOKIE_NAME,
         value=csrf_token,
         max_age=cookie_max_age,
         httponly=False,
-        secure=settings.effective_cookie_secure,
-        samesite=settings.COOKIE_SAMESITE,
+        secure=resolved.effective_cookie_secure,
+        samesite=resolved.COOKIE_SAMESITE,
         path="/",
     )
 
 
-def _clear_auth_cookies(response: Response) -> None:
-    settings = get_settings()
+def clear_auth_cookies(response: Response, *, settings: Settings | None = None) -> None:
+    resolved = settings or get_settings()
     response.delete_cookie(
-        key=settings.ACCESS_COOKIE_NAME,
+        key=resolved.ACCESS_COOKIE_NAME,
         path="/",
-        secure=settings.effective_cookie_secure,
-        samesite=settings.COOKIE_SAMESITE,
+        secure=resolved.effective_cookie_secure,
+        samesite=resolved.COOKIE_SAMESITE,
     )
     response.delete_cookie(
-        key=settings.CSRF_COOKIE_NAME,
+        key=resolved.CSRF_COOKIE_NAME,
         path="/",
-        secure=settings.effective_cookie_secure,
-        samesite=settings.COOKIE_SAMESITE,
+        secure=resolved.effective_cookie_secure,
+        samesite=resolved.COOKIE_SAMESITE,
     )
+
+
+_set_auth_cookies = set_auth_cookies
+_clear_auth_cookies = clear_auth_cookies
+
+
+def _effective_auth_settings(request: Request) -> Settings:
+    """Use explicit create_app(app_settings=...) overrides when provided, else module get_settings()."""
+    if not bool(getattr(request.app.state, "uses_default_settings", True)):
+        app_settings = getattr(request.app.state, "settings", None)
+        if isinstance(app_settings, Settings):
+            return app_settings
+    return get_settings()
 
 
 @router.post("/register", response_model=UserPublic, status_code=status.HTTP_201_CREATED)
@@ -168,6 +193,13 @@ async def register(
 ) -> User:
     """Register a new store owner account and establish an authenticated cookie session."""
     validate_request_origin(request)
+    settings = _effective_auth_settings(request)
+    if settings.DEMO_MODE:
+        raise CodedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration is disabled in demo mode.",
+            code="DEMO_REGISTRATION_DISABLED",
+        )
     limiter = get_rate_limiter(request)
     if limiter is not None:
         client_ip = get_client_ip(request)
@@ -186,7 +218,7 @@ async def register(
             detail=str(exc),
         ) from exc
 
-    _set_auth_cookies(response, user_id=user.id, remember_me=False)
+    _set_auth_cookies(response, user_id=user.id, remember_me=False, settings=settings)
     return user
 
 
@@ -199,6 +231,13 @@ async def login(
 ) -> User:
     """Verify credentials and set HttpOnly access JWT and readable CSRF cookies."""
     validate_request_origin(request)
+    settings = _effective_auth_settings(request)
+    if settings.DEMO_MODE:
+        raise CodedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password login is disabled in demo mode.",
+            code="DEMO_LOGIN_DISABLED",
+        )
     limiter = get_rate_limiter(request)
     if limiter is None:
         user, was_cancelled = await _authenticate_user_in_threadpool(
@@ -213,7 +252,13 @@ async def login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect email or password. Please try again.",
             )
-        _set_auth_cookies(response, user_id=user.id, remember_me=payload.remember_me)
+        if user.is_demo:
+            raise CodedHTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Demo accounts cannot sign in with a password.",
+                code="DEMO_LOGIN_DISABLED",
+            )
+        _set_auth_cookies(response, user_id=user.id, remember_me=payload.remember_me, settings=settings)
         return user
 
     client_ip = get_client_ip(request)
@@ -267,18 +312,25 @@ async def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password. Please try again.",
         )
+    if user.is_demo:
+        raise CodedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo accounts cannot sign in with a password.",
+            code="DEMO_LOGIN_DISABLED",
+        )
 
-    _set_auth_cookies(response, user_id=user.id, remember_me=payload.remember_me)
+    _set_auth_cookies(response, user_id=user.id, remember_me=payload.remember_me, settings=settings)
     return user
 
 
 @router.post("/logout")
 def logout(
+    request: Request,
     response: Response,
     _current_user: User = Depends(get_current_user_for_mutation),
 ) -> dict[str, str]:
     """Clear authentication and CSRF cookies for the current session."""
-    _clear_auth_cookies(response)
+    _clear_auth_cookies(response, settings=_effective_auth_settings(request))
     return {"detail": "Logged out successfully."}
 
 

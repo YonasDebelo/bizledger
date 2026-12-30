@@ -152,6 +152,7 @@ git diff --check
 - [Demonstration Guide (17-step fictional Ethiopian merchant walkthrough)](docs/demo-guide.md)
 - [Engineering Case Study](docs/case-study.md)
 - [Production Deployment & HTTPS Runbook](docs/deployment.md)
+- [Public Portfolio Demo Deployment Guide](docs/demo-deployment.md)
 - [Operations, Backup/Restore & Zero-Cost Hosting Feasibility Review](docs/operations-readiness.md)
 
 ---

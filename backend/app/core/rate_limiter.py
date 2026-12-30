@@ -24,6 +24,7 @@ KEY_PREFIX = "rl:v1"
 
 DOMAIN_LOGIN_IP = "bizledger:rl:v1:login_ip"
 DOMAIN_REGISTER_IP = "bizledger:rl:v1:register_ip"
+DOMAIN_DEMO_CREATE_IP = "bizledger:rl:v1:demo_create_ip"
 DOMAIN_LOGIN_ACCOUNT_IP = "bizledger:rl:v1:login_account_ip"
 DOMAIN_RESERVATION_OWNER = "bizledger:rl:v1:reservation_owner"
 
@@ -241,6 +242,8 @@ class RateLimitPolicy:
     register_ip_limit: int
     register_ip_window_seconds: int
     login_reservation_lease_seconds: int
+    demo_create_ip_limit: int = 10
+    demo_create_ip_window_seconds: int = 3600
 
     @classmethod
     def from_settings(cls, settings: Settings) -> RateLimitPolicy:
@@ -253,6 +256,8 @@ class RateLimitPolicy:
             register_ip_limit=settings.REGISTER_IP_LIMIT,
             register_ip_window_seconds=settings.REGISTER_IP_WINDOW_SECONDS,
             login_reservation_lease_seconds=settings.LOGIN_RESERVATION_LEASE_SECONDS,
+            demo_create_ip_limit=settings.DEMO_CREATE_IP_LIMIT,
+            demo_create_ip_window_seconds=settings.DEMO_CREATE_IP_WINDOW_SECONDS,
         )
 
 
@@ -310,6 +315,11 @@ def build_login_ip_key(ip_digest: str) -> str:
 def build_register_ip_key(ip_digest: str) -> str:
     """Return the Redis ZSET key for registration IP sliding-window tracking."""
     return f"{KEY_PREFIX}:register:ip:{{{ip_digest}}}"
+
+
+def build_demo_create_ip_key(ip_digest: str) -> str:
+    """Return the Redis ZSET key for demo workspace creation IP sliding-window tracking."""
+    return f"{KEY_PREFIX}:demo_create:ip:{{{ip_digest}}}"
 
 
 def build_login_failure_key(account_ip_digest: str) -> str:
@@ -406,6 +416,12 @@ class RedisRateLimiter:
         digest = derive_hmac_identifier(self._hmac_secret, DOMAIN_REGISTER_IP, norm_ip)
         return build_register_ip_key(digest)
 
+    def demo_create_ip_key(self, ip_address: str) -> str:
+        """Derive the pseudonymized Redis key for demo workspace creation IP limiting."""
+        norm_ip = normalize_ip(ip_address)
+        digest = derive_hmac_identifier(self._hmac_secret, DOMAIN_DEMO_CREATE_IP, norm_ip)
+        return build_demo_create_ip_key(digest)
+
     def _derive_account_ip_digests(self, email: str, ip_address: str) -> tuple[str, str]:
         norm_email = normalize_email(email)
         norm_ip = normalize_ip(ip_address)
@@ -441,6 +457,16 @@ class RedisRateLimiter:
             scope="register_ip",
             limit=self._policy.register_ip_limit,
             window_seconds=self._policy.register_ip_window_seconds,
+        )
+
+    async def check_demo_create_ip(self, ip_address: str) -> RateLimitResult:
+        """Enforce the sliding-window demo workspace creation IP request limit."""
+        key = self.demo_create_ip_key(ip_address)
+        return await self._check_sliding_window(
+            key=key,
+            scope="demo_create_ip",
+            limit=self._policy.demo_create_ip_limit,
+            window_seconds=self._policy.demo_create_ip_window_seconds,
         )
 
     async def _check_sliding_window(

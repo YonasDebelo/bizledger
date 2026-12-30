@@ -1,10 +1,12 @@
+from datetime import UTC, datetime
 import logging
 from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.api.errors import CodedHTTPException
+from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.rate_limiter import RedisRateLimiter, normalize_ip
 from app.core.security import decode_access_token, verify_csrf_token
@@ -22,9 +24,15 @@ def _extract_origin(raw_url: str) -> str | None:
     return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
 
 
+def get_request_settings(request: Request) -> Settings:
+    """Return app-scoped settings when provided via create_app(), else cached global settings."""
+    app_settings = getattr(request.app.state, "settings", None)
+    return app_settings if isinstance(app_settings, Settings) else get_settings()
+
+
 def validate_request_origin(request: Request) -> None:
     """Validate Origin or Referer headers (when present) strictly against configured CORS_ORIGINS."""
-    settings = get_settings()
+    settings = get_request_settings(request)
     allowed_origins = {origin.rstrip("/").lower() for origin in settings.CORS_ORIGINS}
 
     origin = request.headers.get("origin")
@@ -52,7 +60,7 @@ def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
     """Resolve and verify the authenticated User exclusively from the HttpOnly access cookie."""
-    settings = get_settings()
+    settings = get_request_settings(request)
     token = request.cookies.get(settings.ACCESS_COOKIE_NAME)
     if not token:
         raise HTTPException(
@@ -74,6 +82,22 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authenticated user no longer exists.",
         )
+
+    if user.is_demo:
+        if not settings.DEMO_MODE:
+            raise CodedHTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Demo mode is disabled.",
+                code="DEMO_MODE_DISABLED",
+                clear_auth_cookies=True,
+            )
+        if user.demo_expires_at is None or user.demo_expires_at <= datetime.now(UTC):
+            raise CodedHTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Your demo session has expired. Start a new demo to continue.",
+                code="DEMO_SESSION_EXPIRED",
+                clear_auth_cookies=True,
+            )
     return user
 
 
@@ -84,7 +108,7 @@ def get_current_user_for_mutation(
     """Require verified session cookie plus Origin and signed double-submit CSRF validation."""
     if request.method.upper() in MUTATING_METHODS:
         validate_request_origin(request)
-        settings = get_settings()
+        settings = get_request_settings(request)
         cookie_token = request.cookies.get(settings.CSRF_COOKIE_NAME)
         header_token = request.headers.get(settings.CSRF_HEADER_NAME)
         if not verify_csrf_token(cookie_token, header_token, user_id=current_user.id):

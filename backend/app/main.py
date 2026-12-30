@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,11 +14,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from app.api.errors import CodedHTTPException
 from app.api.routes.analytics import router as analytics_router
-from app.api.routes.auth import router as auth_router
+from app.api.routes.auth import clear_auth_cookies, router as auth_router
 from app.api.routes.closings import router as closings_router
 from app.api.routes.credit import router as credit_router
 from app.api.routes.dashboard import router as dashboard_router
+from app.api.routes.demo import router as demo_router
 from app.api.routes.exports import router as exports_router
 from app.api.routes.transactions import router as transactions_router
 from app.core.config import Settings, get_settings
@@ -25,8 +29,20 @@ from app.core.rate_limiter import RedisRateLimiter, create_redis_client
 
 _DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc"}
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+_SPA_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
+    "form-action 'self'; object-src 'none';"
+)
 _HSTS_VALUE = "max-age=31536000"
+_IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+_STATIC_CACHE = "public, max-age=300"
+_HTML_NO_CACHE = "no-cache, must-revalidate"
 _logger = logging.getLogger(__name__)
+
+
+def _is_api_path(path: str) -> bool:
+    return path == "/api" or path.startswith("/api/")
 
 
 class SecurityHeadersMiddleware:
@@ -58,8 +74,13 @@ class SecurityHeadersMiddleware:
                 headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
                 headers.setdefault("X-Frame-Options", "DENY")
 
-                if self.settings.is_production or path not in _DOCS_PATHS:
-                    headers.setdefault("Content-Security-Policy", _API_CSP)
+                if _is_api_path(path) or (not self.settings.SERVE_SPA):
+                    if self.settings.is_production or path not in _DOCS_PATHS:
+                        headers.setdefault("Content-Security-Policy", _API_CSP)
+                elif not self.settings.is_production and path in _DOCS_PATHS:
+                    pass
+                else:
+                    headers.setdefault("Content-Security-Policy", _SPA_CSP)
 
                 if self.settings.is_production and is_https:
                     headers.setdefault("Strict-Transport-Security", _HSTS_VALUE)
@@ -156,9 +177,22 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         boundary_settings=resolved_settings,
         lifespan=lifespan,
     )
+    application.state.settings = resolved_settings
+    application.state.uses_default_settings = app_settings is None
     application.state.rate_limit_enabled = resolved_settings.RATE_LIMIT_ENABLED
     application.state.redis_client = None
     application.state.rate_limiter = None
+
+    @application.exception_handler(CodedHTTPException)
+    async def coded_http_exception_handler(_request: Request, exc: CodedHTTPException) -> JSONResponse:
+        resp = JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.code},
+            headers=exc.headers,
+        )
+        if exc.clear_auth_cookies:
+            clear_auth_cookies(resp, settings=resolved_settings)
+        return resp
 
     # User middleware registration order is inner -> outer inside ServerErrorMiddleware.
     application.add_middleware(
@@ -167,7 +201,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
-        expose_headers=["Idempotency-Replayed", "Content-Disposition"],
+        expose_headers=["Idempotency-Replayed", "Content-Disposition", "X-Demo-Reused"],
     )
     application.add_middleware(
         TrustedHostMiddleware,
@@ -180,6 +214,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     application.include_router(closings_router)
     application.include_router(credit_router)
     application.include_router(dashboard_router)
+    application.include_router(demo_router)
     application.include_router(exports_router)
     application.include_router(transactions_router)
 
@@ -194,6 +229,46 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 detail="Database connection failed",
             ) from exc
         return {"status": "ok", "database": "connected"}
+
+    if resolved_settings.SERVE_SPA:
+        spa_root = Path(resolved_settings.SPA_DIST_DIR or "").resolve()
+        index_file = spa_root / "index.html"
+        if not index_file.is_file():
+            raise RuntimeError(
+                f"SERVE_SPA is enabled, but compiled SPA entrypoint was not found at {index_file}"
+            )
+
+        @application.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+        def serve_spa(full_path: str):
+            """Serve built Vite static assets and SPA history fallback without shadowing /api."""
+            if _is_api_path(f"/{full_path}") or full_path == "openapi.json":
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+            normalized = full_path.strip("/")
+            if normalized:
+                candidate = (spa_root / normalized).resolve()
+                if not candidate.is_relative_to(spa_root):
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+                if candidate.is_file():
+                    cache_control = (
+                        _HTML_NO_CACHE
+                        if candidate == index_file
+                        else _IMMUTABLE_CACHE
+                        if normalized.startswith("assets/")
+                        else _STATIC_CACHE
+                    )
+                    return FileResponse(
+                        candidate,
+                        headers={"Cache-Control": cache_control},
+                    )
+                if normalized.startswith("assets/"):
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+
+            return FileResponse(
+                index_file,
+                media_type="text/html; charset=utf-8",
+                headers={"Cache-Control": _HTML_NO_CACHE},
+            )
 
     return application
 

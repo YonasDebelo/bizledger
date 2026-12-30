@@ -132,6 +132,13 @@ export function translateApiError(language, err, fallbackKey = "errors.generic")
     INVALID_DUE_DATE: "errors.invalidDueDate",
     EXPORT_LIMIT_EXCEEDED: "errors.exportLimitExceeded",
     INVALID_DATE_RANGE: "errors.invalidDateRange",
+    DEMO_MODE_DISABLED: "errors.demoModeDisabled",
+    DEMO_REGISTRATION_DISABLED: "errors.demoRegistrationDisabled",
+    DEMO_LOGIN_DISABLED: "errors.demoLoginDisabled",
+    DEMO_SESSION_EXPIRED: "errors.demoSessionExpired",
+    DEMO_RATE_LIMITED: "errors.demoRateLimited",
+    DEMO_CAPACITY_REACHED: "errors.demoCapacityReached",
+    DEMO_UNAVAILABLE: "errors.demoUnavailable",
   };
 
   if (code && codeKeyMap[code]) {

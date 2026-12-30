@@ -7,7 +7,7 @@ import { useI18n } from "../context/I18nContext";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function AuthPage() {
-  const { login, register } = useAuth();
+  const { login, register, registrationEnabled } = useAuth();
   const { t, tError } = useI18n();
   const [mode, setMode] = useState("login"); // "login" | "register"
   const [showPassword, setShowPassword] = useState(false);
@@ -121,6 +121,7 @@ export default function AuthPage() {
       </div>
 
       <div className="w-full max-w-[440px] rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+        {registrationEnabled && (
         <div role="tablist" aria-label={t("auth.modeLabel")} className="grid grid-cols-2 border-b border-slate-200">
           <button
             type="button"
@@ -157,6 +158,7 @@ export default function AuthPage() {
             {t("auth.registerTab")}
           </button>
         </div>
+        )}
 
         <div
           id="auth-panel"
@@ -264,19 +266,23 @@ export default function AuthPage() {
                 <span>{t("auth.loginButton")}</span>
               </button>
 
-              <div className="relative py-1 flex items-center">
-                <div className="flex-grow border-t border-slate-200" />
-                <span className="px-3 text-xs text-slate-500">{t("common.or")}</span>
-                <div className="flex-grow border-t border-slate-200" />
-              </div>
+              {registrationEnabled && (
+                <>
+                  <div className="relative py-1 flex items-center">
+                    <div className="flex-grow border-t border-slate-200" />
+                    <span className="px-3 text-xs text-slate-500">{t("common.or")}</span>
+                    <div className="flex-grow border-t border-slate-200" />
+                  </div>
 
-              <button
-                type="button"
-                onClick={() => switchMode("register")}
-                className="w-full rounded-xl border border-brand-blue text-brand-blue hover:bg-blue-50/60 font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
-              >
-                {t("auth.registerButton")}
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode("register")}
+                    className="w-full rounded-xl border border-brand-blue text-brand-blue hover:bg-blue-50/60 font-semibold text-sm py-2.5 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue transition-colors"
+                  >
+                    {t("auth.registerButton")}
+                  </button>
+                </>
+              )}
             </form>
           ) : (
             <form onSubmit={handleRegisterSubmit} noValidate className="space-y-4">

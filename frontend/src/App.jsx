@@ -9,18 +9,19 @@ import CustomerCreditPage from "./pages/CustomerCreditPage";
 import CustomerDetailPage from "./pages/CustomerDetailPage";
 import DailyClosingPage from "./pages/DailyClosingPage";
 import DashboardPage from "./pages/DashboardPage";
+import DemoLandingPage from "./pages/DemoLandingPage";
 import TransactionsPage from "./pages/TransactionsPage";
 
 function ProtectedRoute({ children }) {
-  const { user } = useAuth();
+  const { user, demoMode } = useAuth();
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={demoMode ? "/demo" : "/login"} replace />;
   }
   return children;
 }
 
 function AppContent() {
-  const { user, loading } = useAuth();
+  const { user, loading, demoMode, demoDataVersion } = useAuth();
 
   if (loading) {
     return (
@@ -31,9 +32,21 @@ function AppContent() {
   }
 
   return (
-    <DateProvider key={user?.id ?? "anon"}>
+    <DateProvider key={`${user?.id ?? "anon"}-${demoDataVersion}`}>
       <Routes>
-        <Route path="/login" element={user ? <Navigate to="/" replace /> : <AuthPage />} />
+        <Route path="/demo" element={user ? <Navigate to="/" replace /> : <DemoLandingPage />} />
+        <Route
+          path="/login"
+          element={
+            user ? (
+              <Navigate to="/" replace />
+            ) : demoMode ? (
+              <Navigate to="/demo" replace />
+            ) : (
+              <AuthPage />
+            )
+          }
+        />
         <Route
           path="/"
           element={
@@ -82,7 +95,7 @@ function AppContent() {
             </ProtectedRoute>
           }
         />
-        <Route path="*" element={<Navigate to={user ? "/" : "/login"} replace />} />
+        <Route path="*" element={<Navigate to={user ? "/" : demoMode ? "/demo" : "/login"} replace />} />
       </Routes>
     </DateProvider>
   );

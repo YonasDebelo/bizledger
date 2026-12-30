@@ -125,7 +125,16 @@ export async function apiRequest(path, options = {}) {
 
     if (!response.ok) {
       const message = extractErrorMessage(data, `Request failed (${response.status})`);
-      throw new ApiError(message, response.status, data);
+      const err = new ApiError(message, response.status, data);
+      if (
+        response.status === 401 &&
+        err.code === "DEMO_SESSION_EXPIRED" &&
+        typeof window !== "undefined" &&
+        typeof window.dispatchEvent === "function"
+      ) {
+        window.dispatchEvent(new CustomEvent("bizledger:demo-expired"));
+      }
+      throw err;
     }
 
     return data;

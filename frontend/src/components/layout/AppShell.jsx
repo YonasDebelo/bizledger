@@ -1,5 +1,6 @@
 import { useAuth } from "../../context/AuthContext";
 import { useI18n } from "../../context/I18nContext";
+import DemoBanner from "../demo/DemoBanner";
 import MobileBottomNav from "./MobileBottomNav";
 import Sidebar from "./Sidebar";
 import TopHeader from "./TopHeader";
@@ -20,6 +21,7 @@ export default function AppShell({ title, datePickerDisabled = false, children }
       <Sidebar onLogout={logout} />
 
       <div className="print-layout-reset flex-1 lg:pl-56 xl:pl-64 flex flex-col min-w-0">
+        <DemoBanner />
         <TopHeader title={title} datePickerDisabled={datePickerDisabled} onLogout={logout} />
         <main
           id="main-content"

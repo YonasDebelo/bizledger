@@ -330,10 +330,18 @@ export default function DashboardPage() {
                     </p>
                     {Number(activeSummary.overdue_credit_amount || 0) > 0 && (
                       <p className="text-[11px] font-semibold text-red-600 mt-0.5">
-                        {t("dashboard.overdueAlert", {
-                          amount: formatMoney(activeSummary.overdue_credit_amount),
-                          count: activeSummary.overdue_customer_count || 0,
-                        })}
+                        {(() => {
+                          const overdueCount = Number(activeSummary.overdue_customer_count || 0);
+                          return t(
+                            overdueCount === 1
+                              ? "dashboard.overdueAlertOne"
+                              : "dashboard.overdueAlert",
+                            {
+                              amount: formatMoney(activeSummary.overdue_credit_amount),
+                              count: overdueCount,
+                            }
+                          );
+                        })()}
                       </p>
                     )}
                   </div>

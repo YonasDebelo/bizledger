@@ -1,0 +1,68 @@
+# Render Blueprint for the BizLedger Public Portfolio Demo (free tier).
+# This blueprint deploys ONE single-origin HTTPS web service backed by external
+# free-tier Neon PostgreSQL and Upstash Redis (TLS rediss://).
+#
+# Do NOT put real secrets or credentials in this file.
+# Set all `sync: false` environment variables in the Render dashboard before deploying.
+# Run Alembic migrations against the Neon direct (non-pooled) URL separately; see
+# docs/demo-deployment.md.
+
+services:
+  - type: web
+    name: bizledger-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.demo
+    dockerContext: .
+    autoDeploy: false
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: SERVE_SPA
+        value: "true"
+      - key: SPA_DIST_DIR
+        value: /app/static
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: DB_POOL_SIZE
+        value: "3"
+      - key: DB_MAX_OVERFLOW
+        value: "2"
+      - key: DB_POOL_RECYCLE_SECONDS
+        value: "300"
+      - key: DB_POOL_TIMEOUT_SECONDS
+        value: "10"
+      - key: DEMO_SESSION_EXPIRE_MINUTES
+        value: "120"
+      - key: DEMO_MAX_ACTIVE_WORKSPACES
+        value: "60"
+      - key: DEMO_CREATE_IP_LIMIT
+        value: "10"
+      - key: DEMO_CREATE_IP_WINDOW_SECONDS
+        value: "3600"
+      - key: DEMO_CLEANUP_BATCH_SIZE
+        value: "10"
+      - key: REDIS_CONNECT_TIMEOUT_SECONDS
+        value: "2.0"
+      - key: REDIS_SOCKET_TIMEOUT_SECONDS
+        value: "2.0"
+      # Secrets and provider-specific endpoints (configure in Render Dashboard):
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: RATE_LIMIT_HMAC_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ALLOWED_HOSTS
+        sync: false
